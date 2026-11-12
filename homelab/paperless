@@ -5,7 +5,9 @@
 #   secret-tool store --label='Paperless API token' service paperless
 set -uo pipefail
 
-API=https://paperless.lab.ramblingenzy.me/api
+# The service URLs are private, so they live in config, which git ignores; see config.example.
+source "$(dirname "$(realpath "$0")")/config" 2>/dev/null || true
+API=${PAPERLESS_URL:?set PAPERLESS_URL in homelab/config}/api
 
 (( $# )) || { echo "usage: paperless <file>..." >&2; exit 2; }
 token=$(secret-tool lookup service paperless) || { echo "no paperless token in the Secret Service" >&2; exit 1; }

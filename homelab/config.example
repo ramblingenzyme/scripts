@@ -1,0 +1,4 @@
+# Base URLs of the homelab services. Copy to config (gitignored) and fill in.
+TRANSMISSION_URL=https://transmission.example.com
+PAPERLESS_URL=https://paperless.example.com
+ADGUARD_URL=https://adguard.example.com

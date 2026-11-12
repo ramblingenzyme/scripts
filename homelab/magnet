@@ -4,7 +4,8 @@
 # Reports by notification too, since the plumber runs it without a terminal.
 set -uo pipefail
 
-RPC=https://transmission.lab.ramblingenzy.me/transmission/rpc
+# The service URLs are private, so they live in config, which git ignores; see config.example.
+source "$(dirname "$(realpath "$0")")/config" 2>/dev/null || true
 
 report() {
   echo "$1${2:+: $2}"
@@ -12,6 +13,11 @@ report() {
 }
 
 link=${1:?usage: magnet <link>}
+if [[ -z ${TRANSMISSION_URL:-} ]]; then
+  report "magnet failed" "set TRANSMISSION_URL in homelab/config"
+  exit 1
+fi
+RPC=$TRANSMISSION_URL/transmission/rpc
 body=$(jq -nc --arg link "$link" '{method: "torrent-add", arguments: {filename: $link}}')
 
 # Transmission's CSRF guard: the first request gets a 409 carrying the session id to retry with.

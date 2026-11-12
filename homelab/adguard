@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Pauses AdGuard Home's blocking for a while, for when a site breaks behind it.
+#   adguard pause [minutes]   default 10; AdGuard turns blocking back on by itself
+#   adguard resume
+#   adguard status
+set -euo pipefail
+
+# The service URLs are private, so they live in config, which git ignores; see config.example.
+source "$(dirname "$(realpath "$0")")/config" 2>/dev/null || true
+API=${ADGUARD_URL:?set ADGUARD_URL in homelab/config}/control
+
+case "${1:-} ${2:-}" in
+"pause "*)
+  minutes=${2:-10}
+  if ! [[ $minutes =~ ^[0-9]+$ ]] || ((minutes == 0)); then
+    echo "minutes must be a whole number above 0" >&2
+    exit 2
+  fi
+  ;;
+"resume " | "status ") ;;
+*)
+  echo "usage: adguard pause [minutes] | resume | status" >&2
+  exit 2
+  ;;
+esac
+
+# The web UI login as user:password; the API takes it as basic auth.
+if ! creds=$(secret-tool lookup service adguard); then
+  echo "no AdGuard login in the keyring; store user:password with:" >&2
+  echo "  secret-tool store --label='AdGuard Home' service adguard" >&2
+  exit 1
+fi
+
+# The login goes to curl on stdin, so it never shows in the process list.
+api() { # method path [json]
+  local body=()
+  [[ -n ${3:-} ]] && body=(-H 'Content-Type: application/json' -d "$3")
+  curl -sS --fail-with-body -X "$1" -H @- "${body[@]}" "$API/$2" \
+    <<<"Authorization: Basic $(printf %s "$creds" | base64 -w0)"
+}
+
+case $1 in
+pause)
+  api POST protection "{\"enabled\": false, \"duration\": $((minutes * 60000))}" >/dev/null
+  echo "blocking paused for $minutes min"
+  ;;
+resume)
+  api POST protection '{"enabled": true}' >/dev/null
+  echo "blocking resumed"
+  ;;
+status)
+  api GET status | jq -r 'if .protection_enabled then "blocking on"
+    else "blocking paused, \((.protection_disabled_duration // 0) / 60000 | ceil) min left" end'
+  ;;
+esac
