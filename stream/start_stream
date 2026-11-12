@@ -18,12 +18,11 @@ launch() {
 
 TMPFILE=$1
 ACTIVE_WORKSPACE=$2
-DECKS="$(dirname "$(realpath "$0")")/decks"
 
 mapfile -t VIDEOS < "$TMPFILE"
-"$DECKS" load a "${VIDEOS[@]}"
-"$DECKS" loop a on
-MPV_ID=$("$DECKS" window a)
+decks load a "${VIDEOS[@]}"
+decks loop a on
+MPV_ID=$(decks window a)
 
 launch OBS_ID obs
 # These don't stick around and return a PID, look into if there's another way to detect the new window
@@ -40,4 +39,4 @@ niri msg action move-window-to-workspace $ACTIVE_WORKSPACE --window-id "$MPV_ID"
 until niri msg -j casts | jq -e 'any(.is_dynamic_target)' > /dev/null; do
   sleep 0.2
 done
-"$DECKS" live a
+decks live a

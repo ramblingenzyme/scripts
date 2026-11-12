@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """End-to-end checks for decks against real headless mpv decks.
 
-Safe to run while live: decks get their own runtime dir, and niri and dms are fakes on PATH,
-so the real cast and clipboard are never touched. Needs mpv and ffmpeg.
+decks is driven only from outside: run as its own process, observed through its output and the
+decks' mpv IPC sockets. It's built from the source next to this file, so a run always checks the
+current code; set DECKS to check another decks executable instead.
+
+Safe to run while live: decks get their own runtime dir, and niri, dms and mpv are fakes on PATH
+(the mpv fake runs the real one without video or audio output), so the real cast and clipboard
+are never touched. Needs mpv, ffmpeg and Go.
 """
 import contextlib
-import importlib.machinery
-import io
+import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -17,6 +22,7 @@ import time
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 SCRATCH = tempfile.mkdtemp(prefix="test_decks-")
+DECKS = os.environ.get("DECKS", os.path.join(SCRATCH, "decks"))
 FAKES = os.path.join(SCRATCH, "bin")
 VIDEOS = os.path.join(SCRATCH, "videos")
 NIRI_LOG = os.path.join(SCRATCH, "niri.log")
@@ -46,6 +52,7 @@ case "$*" in
 esac
 """
 FAKE_DMS = '#!/bin/sh\nprintf "%s" "$CLIPBOARD"\n'
+FAKE_MPV = '#!/bin/sh\nexec {mpv} --vo=null --ao=null "$@"\n'
 
 
 def main():
@@ -107,13 +114,13 @@ def test_no_live_deck():
 def test_cast_elsewhere():
     run("load", "a", video("clip1.mp4"))
     run("live", "a")
-    assert m.live_deck() == "a"
+    assert live_deck() == "a"
     for other_target in ('{"Window": {"id": 999}}', '"Nothing"', '{"Output": {"name": "DP-1"}}'):
         with open(NIRI_CAST, "w") as f:
             f.write(other_target)
-        assert m.live_deck() is None, f"cast on {other_target} means no deck is live"
+        assert live_deck() is None, f"cast on {other_target} means no deck is live"
     os.remove(NIRI_CAST)
-    assert m.live_deck() is None, "no capture, no live deck"
+    assert live_deck() is None, "no capture, no live deck"
     run("load", "a", video("clip2.mp4"))  # not on air, so the live guard lets it through
 
 
@@ -140,7 +147,7 @@ def test_swap_fades_and_rewinds():
 
     assert took < 1.2, f"swap took {took:.2f}s"
     assert min(levels) == -100, "outgoing deck dips to black"
-    assert m.live_deck() == "b" and get("b", "pause") is False and get("a", "pause") is True
+    assert live_deck() == "b" and get("b", "pause") is False and get("a", "pause") is True
     assert get("a", "brightness") == 0 == get("b", "brightness")
     assert (round(get("a", "volume")), round(get("b", "volume"))) == (80, 60), "each deck keeps its own volume"
     assert abs(get("a", "time-pos") - position) < 0.15, "rewind replays what went out faded"
@@ -158,16 +165,18 @@ def test_swap_from_held_deck_skips_rewind():
 
 
 def test_swap_after():
-    # A third entry, so restoring keep-open too early (mpv then advances on its own, and cue_next
+    # A third entry, so restoring keep-open too early (mpv then advances on its own, and decks
     # advances again) shows up as landing on entry 3.
     run("load", "a", video("clip1.mp4"), video("long.mp4"), video("clip2.mp4"))
     run("load", "b", video("long.mp4"))
     run("live", "a")
-    with recorded_commands() as commands:
+    with recorded_events("a") as events:
         run("swap-after")  # returns once clip1 (1 s) ends
-    assert m.live_deck() == "b"
+    assert live_deck() == "b"
     assert (get("a", "playlist-pos"), get("a", "pause"), get("a", "keep-open")) == (1, True, True)
-    assert not any(c[0] == "seek" for c in commands), "a finished video is never rewound"
+    # A rewind would seek the finished video, so before it's left for the next one.
+    finished = events[:events.index("end-file")] if "end-file" in events else events
+    assert "seek" not in finished, "a finished video is never rewound"
     time.sleep(0.3)
     assert get("a", "time-pos") < 0.1, "next video cued at its start, not playing off air"
 
@@ -179,7 +188,7 @@ def test_swap_after_cancel():
     wait_until(lambda: get("a", "keep-open") == "always")
     waiting.terminate()
     waiting.wait()
-    assert get("a", "keep-open") is True and m.live_deck() == "a"
+    assert get("a", "keep-open") is True and live_deck() == "a"
 
 
 def test_swap_after_after_manual_swap():
@@ -191,7 +200,7 @@ def test_swap_after_after_manual_swap():
     run("swap")
     ipc("a", "set_property", "pause", False)  # let the now off-air deck reach its end
     assert waiting.wait(timeout=5) == 0
-    assert m.live_deck() == "b", "a deck swapped away by hand isn't swapped again"
+    assert live_deck() == "b", "a deck swapped away by hand isn't swapped again"
 
 
 def test_swap_after_deck_closed():
@@ -205,20 +214,22 @@ def test_swap_after_deck_closed():
 
 
 def test_loop():
+    # swap-after is what steps an off-air deck past its finished video, so it's what wraps a loop.
     run("load", "a", video("clip1.mp4"), video("clip2.mp4"))
+    run("load", "b", video("long.mp4"))
     run("loop", "a", "on")
     assert get("a", "loop-playlist") == "inf"
-    run("next", "a")
-    wait_until(lambda: get("a", "playlist-pos") == 1)
-    m.cue_next("a")
+    assert run("status").splitlines()[0].endswith(" loop")
+    run("jump", "a", "2")
+    run("live", "a")
+    run("swap-after")
     wait_until(lambda: get("a", "playlist-pos") == 0)
     assert get("a", "pause") is True, "looping wraps to the first entry"
-    assert stdout("status").splitlines()[0].endswith(" loop")
 
     run("loop", "a", "off")
-    run("next", "a")
-    wait_until(lambda: get("a", "playlist-pos") == 1)
-    m.cue_next("a")
+    run("jump", "a", "2")
+    run("live", "a")
+    run("swap-after")
     time.sleep(0.3)
     assert get("a", "playlist-pos") == 1, "without looping the last entry stays"
 
@@ -262,19 +273,19 @@ def test_clear():
 
 
 def test_titles():
-    m.launch("a")
-    assert title("a") == "deck a"
     run("load", "a", video("clip1.mp4"))
     wait_until(lambda: title("a") == "deck a · clip1.mp4")
+    run("remove", "a", "1")
+    wait_until(lambda: title("a") == "deck a")
 
 
 def test_window_and_status():
     assert "has no window" in exits("window", "b")
     run("load", "a", video("clip1.mp4"))
-    assert stdout("window", "a").strip() == "1"
+    assert run("window", "a").strip() == "1"
     assert "fullscreen-window --id 1" in niri_calls()
     run("live", "a")
-    lines = stdout().splitlines()
+    lines = run().splitlines()
     assert lines[0].startswith("a LIVE") and lines[-1] == "b      not running"
 
 
@@ -293,16 +304,19 @@ def test_kill_mid_swap():
 
 def test_help():
     for flag in ("--help", "-h"):
-        assert stdout(flag).startswith("Two mpv decks"), "help goes to stdout without exiting"
+        assert run(flag).startswith("Two mpv decks"), "help goes to stdout without failing"
     assert exits("bogus").startswith("Two mpv decks")
 
 
 # --- harness ---
 
 def setup():
+    if "DECKS" not in os.environ:
+        subprocess.run(["go", "build", "-o", DECKS, "."], cwd=os.path.join(HERE, "decks"), check=True)
     os.makedirs(FAKES)
     os.makedirs(VIDEOS)
-    for name, body in (("niri", FAKE_NIRI), ("dms", FAKE_DMS)):
+    real_mpv = shutil.which("mpv") or sys.exit("mpv not found")
+    for name, body in (("niri", FAKE_NIRI), ("dms", FAKE_DMS), ("mpv", FAKE_MPV.format(mpv=real_mpv))):
         path = os.path.join(FAKES, name)
         with open(path, "w") as f:
             f.write(body)
@@ -320,11 +334,6 @@ def setup():
     for i in range(2, 5):
         shutil.copy(video("clip1.mp4"), video(f"clip{i}.mp4"))
 
-    global m
-    sys.dont_write_bytecode = True  # loading decks would otherwise leave a __pycache__ in the repo
-    m = importlib.machinery.SourceFileLoader("decks", os.path.join(HERE, "decks")).load_module()
-    m.MPV = [*m.MPV, "--vo=null", "--ao=null"]
-
 
 def fresh_decks():
     quit_decks()
@@ -334,10 +343,10 @@ def fresh_decks():
 
 
 def quit_decks():
-    for deck in m.DECKS:
-        if m.is_running(deck):
+    for deck in ("a", "b"):
+        if is_running(deck):
             ipc(deck, "quit")
-            wait_until(lambda: not m.is_running(deck))
+            wait_until(lambda: not is_running(deck))
 
 
 def video(name):
@@ -345,38 +354,48 @@ def video(name):
 
 
 def run(*args):
-    m.main(list(args))
+    """Runs decks, which must succeed, and returns its stdout."""
+    result = subprocess.run([DECKS, *args], capture_output=True, text=True)
+    assert result.returncode == 0, f"decks {' '.join(args)} failed: {result.stderr.strip()}"
+    return result.stdout
 
 
 def exits(*args):
-    try:
-        m.main(list(args))
-    except SystemExit as e:
-        return str(e)
-    raise AssertionError(f"decks {' '.join(args)} should have exited")
-
-
-def stdout(*args):
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):
-        m.main(list(args))
-    return out.getvalue()
+    """Runs decks, which must fail, and returns its error message."""
+    result = subprocess.run([DECKS, *args], capture_output=True, text=True)
+    assert result.returncode != 0, f"decks {' '.join(args)} should have failed"
+    return result.stderr.strip()
 
 
 def cli(*args, **popen):
-    """decks as its own process, for commands that block or that a test kills."""
-    return subprocess.Popen([sys.executable, os.path.join(HERE, "decks"), *args], **popen)
+    """decks in the background, for commands that block or that a test kills."""
+    return subprocess.Popen([DECKS, *args], **popen)
+
+
+def live_deck():
+    """The deck decks reports as on air."""
+    return next((line[0] for line in run("status").splitlines() if line[2:6] == "LIVE"), None)
 
 
 @contextlib.contextmanager
-def recorded_commands():
-    commands = []
-    real = m.ipc
-    m.ipc = lambda deck, *command: commands.append(command) or real(deck, *command)
+def recorded_events(deck):
+    """mpv broadcasts events to every IPC client, so a second connection sees what decks makes a deck do."""
+    events = []
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(socket_path(deck))
+
+    def read():
+        for line in s.makefile():
+            events.append(json.loads(line).get("event"))
+
+    reader = threading.Thread(target=read)
+    reader.start()
     try:
-        yield commands
+        yield events
     finally:
-        m.ipc = real
+        s.shutdown(socket.SHUT_RDWR)  # unblocks the reader
+        reader.join()
+        s.close()
 
 
 def sample_brightness(deck, action):
@@ -401,12 +420,34 @@ def title(deck):
     return ipc(deck, "expand-text", get(deck, "title"))
 
 
+def socket_path(deck):
+    return os.path.join(os.environ["XDG_RUNTIME_DIR"], f"mpv-deck-{deck}.sock")
+
+
 def ipc(deck, *command):
-    return m.ipc(deck, *command)
+    with socket.socket(socket.AF_UNIX) as s:
+        s.connect(socket_path(deck))
+        s.sendall(json.dumps({"command": command, "request_id": 1}).encode() + b"\n")
+        for line in s.makefile():  # events arrive on every connection; skip to the reply
+            reply = json.loads(line)
+            if reply.get("request_id") == 1:
+                if reply["error"] == "property unavailable":
+                    return None
+                assert reply["error"] == "success", f"deck {deck}: {command}: {reply['error']}"
+                return reply.get("data")
+    raise ConnectionResetError(f"deck {deck} closed before replying")
+
+
+def is_running(deck):
+    try:
+        ipc(deck, "get_property", "pid")
+        return True
+    except (FileNotFoundError, ConnectionError):
+        return False
 
 
 def get(deck, prop):
-    return m.ipc(deck, "get_property", prop)
+    return ipc(deck, "get_property", prop)
 
 
 def names(deck):
