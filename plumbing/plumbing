@@ -2,15 +2,15 @@
 # Reload after editing: 9p write plumb/rules < $HOME/lib/plumbing
 
 # video pages yt-dlp understands, and direct media links: onto a stream deck while `decks listen`
-# holds the deck port, otherwise a plain mpv window
+# holds the video port, otherwise a plain mpv window
 type is text
 data matches 'https?://(www\.|m\.)?(youtube\.com/(watch|shorts/|live/)|youtu\.be/|twitch\.tv/|vimeo\.com/|kick\.com/)[^ 	]*'
-plumb to deck
+plumb to video
 plumb start mpv --force-window=immediate $0
 
 type is text
 data matches 'https?://[^ 	]+\.(mp4|mkv|webm|m3u8)(\?[^ 	]*)?'
-plumb to deck
+plumb to video
 plumb start mpv --force-window=immediate $0
 
 type is text

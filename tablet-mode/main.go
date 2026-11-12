@@ -13,13 +13,14 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ramblingenzyme/scripts/internal/instance"
 )
 
 const (
 	deviceName = "Intel HID switches"
 	display    = "eDP-1"
 	stateFile  = "/tmp/tablet-mode-state.json"
-	pidFile    = "/tmp/tablet-mode.pid"
 
 	evSwitch     uint16 = 5
 	swTabletMode uint16 = 1
@@ -41,32 +42,6 @@ var (
 	rot8Proc      *exec.Cmd
 	squeekProc    *exec.Cmd
 )
-
-func runningPID() (int, bool) {
-	data, err := os.ReadFile(pidFile)
-	if err != nil {
-		return 0, false
-	}
-	var pid int
-	if _, err := fmt.Sscanf(strings.TrimSpace(string(data)), "%d", &pid); err != nil {
-		return 0, false
-	}
-	proc, err := os.FindProcess(pid)
-	if err != nil {
-		return 0, false
-	}
-	// Signal(0) doesn't deliver anything; the kernel just checks if the process exists and is reachable.
-	return pid, proc.Signal(syscall.Signal(0)) == nil
-}
-
-func acquirePID() {
-	if pid, ok := runningPID(); ok {
-		log.Fatalf("already running with PID %d", pid)
-	}
-	if err := os.WriteFile(pidFile, fmt.Appendf(nil, "%d\n", os.Getpid()), 0644); err != nil {
-		log.Printf("acquirePID: %v", err)
-	}
-}
 
 func writeState() {
 	data, _ := json.Marshal(map[string]bool{"tablet": inTabletMode, "locked": rotLocked})
@@ -94,7 +69,6 @@ func cleanup() {
 		squeekProc.Process.Signal(syscall.SIGTERM)
 		squeekProc.Wait()
 	}
-	os.Remove(pidFile)
 }
 
 func run(name string, args ...string) {
@@ -229,7 +203,9 @@ func readEvents(ch chan<- event) error {
 func main() {
 	log.SetFlags(log.Ltime)
 
-	acquirePID()
+	if err := instance.Lock("tablet-mode"); err != nil {
+		log.Fatal(err)
+	}
 	killExisting()
 	writeState()
 

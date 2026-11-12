@@ -10,26 +10,23 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ramblingenzyme/scripts/internal/instance"
 )
 
 const deckPollInterval = 2 * time.Second
 
-// listen queues every video plumbed to the deck port, until both decks quit. While it holds the port,
+// listen queues every video plumbed to the video port, until both decks quit. While it holds the port,
 // the plumber delivers there instead of running the rule's fallback.
 func listen(ctx context.Context) error {
-	// The plumber copies a message to every reader of a port, so a second listener would queue twice.
-	lock, err := os.OpenFile(filepath.Join(runtimeDir, "decks-listen.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return errors.New("decks listen is already running")
+	// The plumber copies a message to every reader of a port, so a second handler of video, decks or
+	// not, would act on everything twice. Hence a lock named for the port.
+	if err := instance.Lock("plumb-video"); err != nil {
+		return fmt.Errorf("handling the video port: %w", err)
 	}
 
 	ctx, stop := context.WithCancelCause(ctx)
@@ -42,7 +39,7 @@ func listen(ctx context.Context) error {
 		}
 	}()
 
-	read := exec.CommandContext(ctx, "/usr/lib/plan9/bin/9p", "read", "plumb/deck")
+	read := exec.CommandContext(ctx, "/usr/lib/plan9/bin/9p", "read", "plumb/video")
 	// Killed with the listener: an orphaned reader would hold the port open and swallow every video.
 	read.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
 	read.Stderr = os.Stderr
@@ -68,7 +65,7 @@ func listen(ctx context.Context) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	err = fmt.Errorf("reading plumb/deck: %w", cmp.Or(err, io.ErrUnexpectedEOF))
+	err = fmt.Errorf("reading plumb/video: %w", cmp.Or(err, io.ErrUnexpectedEOF))
 	// Run detached, so stderr is gone; without this, plumbed videos would quietly fall back to mpv.
 	notify("decks listen stopped", err.Error())
 	return err

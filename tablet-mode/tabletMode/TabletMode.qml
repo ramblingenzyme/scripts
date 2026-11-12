@@ -21,7 +21,9 @@ PluginComponent {
 
     onCcWidgetToggled: {
         if (inTabletMode)
-            Quickshell.execDetached(["pkill", "-USR1", "--pidfile", "/tmp/tablet-mode.pid"])
+            // --logpidfile: only if the daemon still holds its PID file's lock, so a stale PID is never hit
+            Quickshell.execDetached(["pkill", "-USR1", "--logpidfile", "--pidfile",
+                                     Quickshell.env("XDG_RUNTIME_DIR") + "/tablet-mode.pid"])
     }
 
     function parseState() {

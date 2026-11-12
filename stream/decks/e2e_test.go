@@ -507,14 +507,14 @@ func quitDecks() {
 }
 
 // startPlumber runs a plumber for the tests alone, in its own namespace, with one rule that sends
-// everything to the deck port.
+// everything to the video port.
 func startPlumber(scratch string) (stop func(), err error) {
 	namespace := filepath.Join(scratch, "ns")
 	rules := filepath.Join(scratch, "plumbing")
 	if err := os.MkdirAll(namespace, 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(rules, []byte("type is text\ndata matches '.*'\nplumb to deck\n"), 0o644); err != nil {
+	if err := os.WriteFile(rules, []byte("type is text\ndata matches '.*'\nplumb to video\n"), 0o644); err != nil {
 		return nil, err
 	}
 	os.Setenv("NAMESPACE", namespace)
@@ -553,11 +553,11 @@ func startListening(t *testing.T, picks ...string) *exec.Cmd {
 	return listener
 }
 
-// plumbVideo sends a video to the deck port, retrying until the listener has the port open: until
+// plumbVideo sends a video to the video port, retrying until the listener has the port open: until
 // then the plumber refuses the message, as the test rule has no fallback.
 func plumbVideo(t *testing.T, video string) {
 	t.Helper()
-	waitUntil(t, func() bool { return exec.Command(plan9+"plumb", "-d", "deck", video).Run() == nil })
+	waitUntil(t, func() bool { return exec.Command(plan9+"plumb", "-d", "video", video).Run() == nil })
 }
 
 func rofiLabels(t *testing.T) string {

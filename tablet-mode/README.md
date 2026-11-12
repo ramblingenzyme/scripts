@@ -8,7 +8,7 @@ Daemon for ThinkPad X13 2-in-1 tablet mode on Linux. Watches the `Intel HID swit
 - **Laptop mode**: stops `rot8`, disables the on-screen keyboard, resets the display transform to normal, and switches the DMS output profile to `laptop`
 - **Rotation lock**: toggled via `SIGUSR1` while in tablet mode — stops/starts `rot8` and persists the lock state across tablet mode transitions
 
-The daemon writes its PID to `/tmp/tablet-mode.pid` and will refuse to start if another instance is already running. State (tablet mode + rotation lock) is written atomically to `/tmp/tablet-mode-state.json`.
+The daemon holds a locked PID file at `$XDG_RUNTIME_DIR/tablet-mode.pid` (`internal/instance`) and refuses to start if another instance holds it. State (tablet mode + rotation lock) is written atomically to `/tmp/tablet-mode-state.json`.
 
 ## Dependencies
 
@@ -50,4 +50,4 @@ The daemon switches between `laptop` and `tablet` DMS output profiles on mode ch
 
 ## DMS plugin
 
-`tabletMode/` contains a [Quickshell](https://quickshell.outfoxxed.me/) plugin that displays a rotation lock toggle widget. It watches `/tmp/tablet-mode-state.json` for state changes and sends `SIGUSR1` to the daemon via `pkill --pidfile /tmp/tablet-mode.pid`.
+`tabletMode/` contains a [Quickshell](https://quickshell.outfoxxed.me/) plugin that displays a rotation lock toggle widget. It watches `/tmp/tablet-mode-state.json` for state changes and sends `SIGUSR1` to the daemon via `pkill --logpidfile --pidfile $XDG_RUNTIME_DIR/tablet-mode.pid`, which only signals while the daemon holds the file's lock.

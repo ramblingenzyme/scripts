@@ -9,6 +9,8 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 | `tablet-mode/` | ThinkPad X13 tablet-mode daemon and its DMS plugin |
 | `homelab/` | clients for homelab services: `magnet` (transmission), `paperless` (paperless-ngx) |
 
+`internal/` holds Go packages shared between features: `instance` keeps a daemon to one running copy through a locked PID file in `$XDG_RUNTIME_DIR`, which `<name> send`-style commands and `pkill --logpidfile --pidfile` can signal safely.
+
 ## Install
 
 ```sh

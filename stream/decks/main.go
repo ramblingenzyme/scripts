@@ -24,7 +24,7 @@ const usage = `Two mpv decks, a and b, swapped on the niri dynamic cast like DJ 
 Loading (a video is a URL or a file path; with none given, each clipboard line is one):
   decks load <deck> [video...]    replace the deck's playlist, paused
   decks queue <deck> [video...]   append to the deck's playlist
-  decks listen                    ask in rofi which deck gets each video plumbed to the deck port,
+  decks listen                    ask in rofi which deck gets each video plumbed to the video port,
                                   until both decks quit
 
 Playlist (entries are numbered as in ` + "`decks status`" + `):

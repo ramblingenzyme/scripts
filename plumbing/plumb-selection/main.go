@@ -17,12 +17,12 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ramblingenzyme/scripts/internal/instance"
 )
 
 type selection int
@@ -46,8 +46,6 @@ const (
 	restartDelay = time.Second
 )
 
-var pidFile = filepath.Join(runtimeDir(), "plumb-selection.pid")
-
 func main() {
 	log.SetFlags(log.Ltime)
 	switch {
@@ -62,8 +60,9 @@ func main() {
 }
 
 func daemon() {
-	acquirePID()
-	defer os.Remove(pidFile)
+	if err := instance.Lock("plumb-selection"); err != nil {
+		log.Fatal(err)
+	}
 
 	reports := make(chan report)
 	go watch(clipboard, reports)
@@ -87,12 +86,8 @@ func daemon() {
 }
 
 func send() {
-	pid, ok := runningPID()
-	if !ok {
-		log.Fatal("daemon not running")
-	}
-	if err := syscall.Kill(pid, syscall.SIGUSR1); err != nil {
-		log.Fatal(err)
+	if err := instance.Signal("plumb-selection", syscall.SIGUSR1); err != nil {
+		log.Fatalf("daemon: %v", err)
 	}
 }
 
@@ -169,34 +164,5 @@ func plumbSelection(sel selection) {
 	cmd.Stdin = bytes.NewReader(text)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		log.Printf("plumb %s: %v: %s", sel, err, bytes.TrimSpace(out))
-	}
-}
-
-func runtimeDir() string {
-	if dir := os.Getenv("XDG_RUNTIME_DIR"); dir != "" {
-		return dir
-	}
-	return os.TempDir()
-}
-
-func runningPID() (int, bool) {
-	data, err := os.ReadFile(pidFile)
-	if err != nil {
-		return 0, false
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(data)))
-	if err != nil {
-		return 0, false
-	}
-	// Signal 0 delivers nothing; the kernel only checks the process exists.
-	return pid, syscall.Kill(pid, 0) == nil
-}
-
-func acquirePID() {
-	if pid, ok := runningPID(); ok {
-		log.Fatalf("already running with PID %d", pid)
-	}
-	if err := os.WriteFile(pidFile, fmt.Appendf(nil, "%d\n", os.Getpid()), 0o644); err != nil {
-		log.Fatal(err)
 	}
 }
