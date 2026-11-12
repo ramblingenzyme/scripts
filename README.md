@@ -19,4 +19,12 @@ Installs the Go programs into `~/go/bin` and links every other executable into `
 
 Go programs are built at install time, so after changing one, run `./install` again. Linked scripts take effect immediately.
 
-Languages: bash, Python and Go, with one root `go.mod` for all Go programs.
+## Tests
+
+```sh
+go test ./...
+```
+
+`stream/decks` has end-to-end tests that drive real mpv decks headlessly against fake niri and dms, so they need mpv and ffmpeg and take about 30 s; `-short` skips them.
+
+Languages: bash and Go, with one root `go.mod` for all Go programs.

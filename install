@@ -9,8 +9,8 @@ go install ./...
 
 mkdir -p ~/.local/bin
 for file in */*; do
-  # test_* scripts are run from the repo and install hooks by this script, not from PATH
-  [[ -f $file && -x $file && ${file##*/} != test_* && ${file##*/} != install ]] || continue
+  # install hooks are run by this script, not from PATH
+  [[ -f $file && -x $file && ${file##*/} != install ]] || continue
   ln -sfn "$PWD/$file" ~/.local/bin/
 done
 

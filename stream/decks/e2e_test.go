@@ -1,0 +1,640 @@
+package main
+
+// End-to-end checks for decks against real headless mpv decks.
+//
+// decks is built from this package and driven only from outside, as its own process, so killing
+// it and its exit codes are tested too. The tests watch the decks through mpv's IPC with decks'
+// own client (mpv.go), but never call decks' commands directly.
+//
+// Safe to run while live: decks get their own runtime dir, and niri, dms and mpv are fakes on PATH
+// (the mpv fake runs the real one without video or audio output), so the real cast and clipboard
+// are never touched. Needs mpv and ffmpeg; skipped with -short.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"math"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+const fakeNiri = `#!/bin/sh
+echo "$*" >> "$NIRI_LOG"
+case "$*" in
+*set-dynamic-cast-window*)
+  printf '{"Window": {"id": %s}}' "$5" > "$NIRI_CAST" ;;
+*casts*)
+  if [ -f "$NIRI_CAST" ]; then
+    printf '[{"stream_id": 1, "target": %s, "is_dynamic_target": true, "is_active": true}]\n' "$(cat "$NIRI_CAST")"
+  else
+    echo '[]'
+  fi ;;
+*windows*)
+  printf '['
+  sep=''
+  for deck in a b; do
+    pid=$(pgrep -n -f "$XDG_RUNTIME_DIR/mpv-deck-$deck.sock") || continue
+    [ $deck = a ] && id=1 || id=2
+    printf '%s{"id": %s, "pid": %s}' "$sep" $id $pid
+    sep=,
+  done
+  echo ']' ;;
+esac
+`
+const fakeDMS = "#!/bin/sh\nprintf \"%s\" \"$CLIPBOARD\"\n"
+const fakeMPV = "#!/bin/sh\nexec %s --vo=null --ao=null \"$@\"\n"
+
+var decksPath, videos, niriLog, niriCast string
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if testing.Short() {
+		fmt.Println("skipping decks end-to-end tests in -short mode")
+		os.Exit(0)
+	}
+	os.Exit(runE2E(m))
+}
+
+func runE2E(m *testing.M) int {
+	scratch, err := os.MkdirTemp("", "test_decks-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer os.RemoveAll(scratch)
+	if err := setup(scratch); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer quitDecks()
+	return m.Run()
+}
+
+// --- tests ---
+
+func TestLoadAndQueue(t *testing.T) {
+	fresh(t)
+	t.Chdir(videos)
+	runDecks(t, "load", "a", "clip1.mp4")
+	assertNames(t, "a", "clip1.mp4")
+	assert(t, prop[bool](t, "a", "pause"), "loaded paused")
+	assert(t, prop[[]entry](t, "a", "playlist")[0].Filename == video("clip1.mp4"), "relative path made absolute")
+
+	t.Setenv("CLIPBOARD", "clip2.mp4\n\n"+videos+"/clip3.mp4\n")
+	runDecks(t, "queue", "a")
+	assertNames(t, "a", "clip1.mp4", "clip2.mp4", "clip3.mp4") // one video per clipboard line, blanks skipped
+
+	assert(t, strings.Contains(failDecks(t, "queue", "a", "clip4.mp4", "nope.mp4"), "no such file"), "bad path rejected")
+	assert(t, len(names(t, "a")) == 3, "a bad path aborts before anything is queued")
+
+	t.Setenv("CLIPBOARD", "  \n")
+	assertEqual(t, failDecks(t, "load", "a"), "clipboard is empty")
+}
+
+func TestQueueLaunchesDeck(t *testing.T) {
+	fresh(t)
+	runDecks(t, "queue", "b", video("clip1.mp4"), video("clip2.mp4"))
+	assertNames(t, "b", "clip1.mp4", "clip2.mp4")
+	assertEqual(t, prop[int](t, "b", "playlist-pos"), 0) // first video loaded, not just listed
+	assert(t, prop[bool](t, "b", "pause"), "queued paused")
+}
+
+func TestLiveDeckGuard(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"))
+	runDecks(t, "live", "a")
+	assert(t, strings.Contains(failDecks(t, "load", "a", video("clip2.mp4")), "is live"), "live deck can't be loaded")
+	runDecks(t, "queue", "a", video("clip2.mp4"))
+	assertNames(t, "a", "clip1.mp4", "clip2.mp4") // queue on the live deck is allowed
+}
+
+func TestNoLiveDeck(t *testing.T) {
+	fresh(t)
+	assert(t, strings.Contains(failDecks(t, "swap"), "no deck is live"), "swap needs a live deck")
+	assert(t, strings.Contains(failDecks(t, "swap-after"), "no deck is live"), "swap-after needs a live deck")
+}
+
+func TestCastElsewhere(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"))
+	runDecks(t, "live", "a")
+	assertEqual(t, onAir(t), "a")
+	for _, target := range []string{`{"Window": {"id": 999}}`, `"Nothing"`, `{"Output": {"name": "DP-1"}}`} {
+		if err := os.WriteFile(niriCast, []byte(target), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		assert(t, onAir(t) == "", "cast on "+target+" means no deck is live")
+	}
+	os.Remove(niriCast)
+	assert(t, onAir(t) == "", "no capture, no live deck")
+	runDecks(t, "load", "a", video("clip2.mp4")) // not on air, so the live guard lets it through
+}
+
+func TestFirstLiveFadesInOnly(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	levels := sampleBrightness(t, "a", func() { runDecks(t, "live", "a") })
+	assert(t, slices.Min(levels) < -50 && levels[len(levels)-1] == 0, "fades up from black")
+	levels = sampleBrightness(t, "a", func() { runDecks(t, "live", "a") })
+	assert(t, slices.Min(levels) == 0, "re-living the live deck doesn't dip")
+}
+
+func TestSwapFadesAndRewinds(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "load", "b", video("long.mp4"))
+	send(t, "a", "set_property", "volume", 80)
+	send(t, "b", "set_property", "volume", 60)
+	runDecks(t, "live", "a")
+	waitUntil(t, func() bool { return prop[float64](t, "a", "time-pos") > 1 })
+
+	position := prop[float64](t, "a", "time-pos")
+	began := time.Now()
+	levels := sampleBrightness(t, "a", func() { runDecks(t, "swap") })
+	took := time.Since(began)
+
+	assert(t, took < 1200*time.Millisecond, fmt.Sprintf("swap took %v", took))
+	assert(t, slices.Min(levels) == -100, "outgoing deck dips to black")
+	assertEqual(t, onAir(t), "b")
+	assert(t, !prop[bool](t, "b", "pause") && prop[bool](t, "a", "pause"), "live deck plays, the other pauses")
+	assert(t, prop[float64](t, "a", "brightness") == 0 && prop[float64](t, "b", "brightness") == 0, "both decks at full brightness")
+	assertEqual(t, [2]float64{math.Round(prop[float64](t, "a", "volume")), math.Round(prop[float64](t, "b", "volume"))},
+		[2]float64{80, 60}) // each deck keeps its own volume
+	assert(t, math.Abs(prop[float64](t, "a", "time-pos")-position) < 0.15, "rewind replays what went out faded")
+	assert(t, strings.Contains(niriCalls(t), "set-dynamic-cast-window --id 2"), "cast moved to deck b")
+}
+
+func TestSwapFromHeldDeckSkipsRewind(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"))
+	runDecks(t, "load", "b", video("long.mp4"))
+	runDecks(t, "live", "a")
+	waitUntil(t, func() bool { return prop[bool](t, "a", "eof-reached") })
+	heldAt := prop[float64](t, "a", "time-pos")
+	runDecks(t, "swap")
+	assert(t, math.Abs(prop[float64](t, "a", "time-pos")-heldAt) < 0.05, "a deck on its last frame faded a still; no rewind")
+}
+
+func TestSwapAfter(t *testing.T) {
+	fresh(t)
+	// A third entry, so restoring keep-open too early (mpv then advances on its own, and decks
+	// advances again) shows up as landing on entry 3.
+	runDecks(t, "load", "a", video("clip1.mp4"), video("long.mp4"), video("clip2.mp4"))
+	runDecks(t, "load", "b", video("long.mp4"))
+	runDecks(t, "live", "a")
+	stop := recordEvents(t, "a")
+	runDecks(t, "swap-after") // returns once clip1 (1 s) ends
+	events := stop()
+	assertEqual(t, onAir(t), "b")
+	assertEqual(t, prop[int](t, "a", "playlist-pos"), 1)
+	assert(t, prop[bool](t, "a", "pause"), "off-air deck paused")
+	assertEqual(t, raw(t, "a", "keep-open"), "true")
+	// A rewind would seek the finished video, so before it's left for the next one.
+	if i := slices.Index(events, "end-file"); i >= 0 {
+		events = events[:i]
+	}
+	assert(t, !slices.Contains(events, "seek"), "a finished video is never rewound")
+	time.Sleep(300 * time.Millisecond)
+	assert(t, prop[float64](t, "a", "time-pos") < 0.1, "next video cued at its start, not playing off air")
+}
+
+func TestSwapAfterCancel(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "live", "a")
+	waiting, _ := startDecks(t, "swap-after")
+	waitUntil(t, func() bool { return raw(t, "a", "keep-open") == `"always"` })
+	waiting.Process.Signal(syscall.SIGTERM)
+	waitExit(t, waiting)
+	assertEqual(t, raw(t, "a", "keep-open"), "true")
+	assertEqual(t, onAir(t), "a")
+}
+
+func TestSwapAfterAfterManualSwap(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"))
+	runDecks(t, "load", "b", video("long.mp4"))
+	runDecks(t, "live", "a")
+	waiting, _ := startDecks(t, "swap-after")
+	waitUntil(t, func() bool { return raw(t, "a", "keep-open") == `"always"` })
+	runDecks(t, "swap")
+	send(t, "a", "set_property", "pause", false) // let the now off-air deck reach its end
+	assertEqual(t, waitExit(t, waiting), 0)
+	assertEqual(t, onAir(t), "b") // a deck swapped away by hand isn't swapped again
+}
+
+func TestSwapAfterDeckClosed(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "live", "a")
+	waiting, stderr := startDecks(t, "swap-after")
+	waitUntil(t, func() bool { return raw(t, "a", "keep-open") == `"always"` })
+	send(t, "a", "quit")
+	code := waitExit(t, waiting)
+	assert(t, code == 1 && strings.Contains(stderr.String(), "deck a closed"), fmt.Sprintf("exit %d: %s", code, stderr))
+}
+
+func TestLoop(t *testing.T) {
+	fresh(t)
+	// swap-after is what steps an off-air deck past its finished video, so it's what wraps a loop.
+	runDecks(t, "load", "a", video("clip1.mp4"), video("clip2.mp4"))
+	runDecks(t, "load", "b", video("long.mp4"))
+	runDecks(t, "loop", "a", "on")
+	assertEqual(t, raw(t, "a", "loop-playlist"), `"inf"`)
+	assert(t, strings.HasSuffix(lines(runDecks(t, "status"))[0], " loop"), "status shows the loop")
+	runDecks(t, "jump", "a", "2")
+	runDecks(t, "live", "a")
+	runDecks(t, "swap-after")
+	waitUntil(t, func() bool { return prop[int](t, "a", "playlist-pos") == 0 })
+	assert(t, prop[bool](t, "a", "pause"), "looping wraps to the first entry, paused")
+
+	runDecks(t, "loop", "a", "off")
+	runDecks(t, "jump", "a", "2")
+	runDecks(t, "live", "a")
+	runDecks(t, "swap-after")
+	time.Sleep(300 * time.Millisecond)
+	assertEqual(t, prop[int](t, "a", "playlist-pos"), 1) // without looping the last entry stays
+}
+
+func TestPlaylistControls(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"), video("clip2.mp4"), video("clip3.mp4"), video("clip4.mp4"))
+	runDecks(t, "move", "a", "2", "4")
+	assertNames(t, "a", "clip1.mp4", "clip3.mp4", "clip4.mp4", "clip2.mp4")
+	runDecks(t, "move", "a", "4", "2")
+	assertNames(t, "a", "clip1.mp4", "clip2.mp4", "clip3.mp4", "clip4.mp4")
+	assert(t, strings.Contains(failDecks(t, "jump", "a", "9"), "no entry 9"), "jump past the end")
+	assert(t, strings.Contains(failDecks(t, "jump", "a", "0"), "no entry 0"), "entries start at 1")
+	assert(t, strings.HasPrefix(failDecks(t, "jump", "a", "x"), "Two mpv decks"), "non-number shows usage")
+
+	// The state swap-after leaves an off-air deck in: held on a non-final entry's last frame.
+	// Moving from there must not start it playing.
+	send(t, "a", "set_property", "keep-open", "always")
+	send(t, "a", "set_property", "pause", false)
+	waitUntil(t, func() bool { return prop[bool](t, "a", "eof-reached") })
+	send(t, "a", "set_property", "keep-open", "yes")
+	runDecks(t, "jump", "a", "3")
+	waitUntil(t, func() bool { return prop[int](t, "a", "playlist-pos") == 2 })
+	time.Sleep(300 * time.Millisecond)
+	assert(t, prop[bool](t, "a", "pause"), "jump stays paused")
+	runDecks(t, "prev", "a")
+	waitUntil(t, func() bool { return prop[int](t, "a", "playlist-pos") == 1 })
+	assert(t, prop[bool](t, "a", "pause"), "prev stays paused")
+
+	runDecks(t, "live", "a")
+	assert(t, strings.Contains(failDecks(t, "remove", "a", "2"), "on air"), "the entry on air can't be removed")
+	runDecks(t, "remove", "a", "4")
+	assertNames(t, "a", "clip1.mp4", "clip2.mp4", "clip3.mp4")
+}
+
+func TestClear(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"), video("clip2.mp4"), video("clip3.mp4"))
+	runDecks(t, "live", "a")
+	runDecks(t, "jump", "a", "2")
+	runDecks(t, "clear", "a")
+	assertNames(t, "a", "clip2.mp4")
+	assert(t, prop[[]entry](t, "a", "playlist")[0].Current, "keeps only what's playing")
+}
+
+func TestTitles(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"))
+	waitUntil(t, func() bool { return title(t, "a") == "deck a · clip1.mp4" })
+	runDecks(t, "remove", "a", "1")
+	waitUntil(t, func() bool { return title(t, "a") == "deck a" })
+}
+
+func TestWindowAndStatus(t *testing.T) {
+	fresh(t)
+	assert(t, strings.Contains(failDecks(t, "window", "b"), "has no window"), "no deck, no window")
+	runDecks(t, "load", "a", video("clip1.mp4"))
+	assertEqual(t, strings.TrimSpace(runDecks(t, "window", "a")), "1")
+	assert(t, strings.Contains(niriCalls(t), "fullscreen-window --id 1"), "launched decks go fullscreen")
+	runDecks(t, "live", "a")
+	status := lines(runDecks(t))
+	assert(t, strings.HasPrefix(status[0], "a LIVE"), status[0])
+	assertEqual(t, status[len(status)-1], "b      not running")
+}
+
+func TestKillMidSwap(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "load", "b", video("long.mp4"))
+	send(t, "b", "set_property", "volume", 60)
+	runDecks(t, "live", "a")
+	swap, _ := startDecks(t, "swap")
+	time.Sleep(200 * time.Millisecond)
+	swap.Process.Signal(syscall.SIGTERM)
+	waitExit(t, swap)
+	for deck, volume := range map[string]float64{"a": 100, "b": 60} {
+		assert(t, prop[float64](t, deck, "brightness") == 0 && math.Round(prop[float64](t, deck, "volume")) == volume,
+			"deck "+deck+" restored")
+	}
+}
+
+func TestHelp(t *testing.T) {
+	fresh(t)
+	for _, flag := range []string{"--help", "-h"} {
+		assert(t, strings.HasPrefix(runDecks(t, flag), "Two mpv decks"), "help goes to stdout without failing")
+	}
+	assert(t, strings.HasPrefix(failDecks(t, "bogus"), "Two mpv decks"), "unknown command shows usage")
+}
+
+// --- harness ---
+
+func setup(scratch string) error {
+	realMPV, err := exec.LookPath("mpv")
+	if err != nil {
+		return err
+	}
+	fakes := filepath.Join(scratch, "bin")
+	videos = filepath.Join(scratch, "videos")
+	niriLog = filepath.Join(scratch, "niri.log")
+	niriCast = filepath.Join(scratch, "niri.cast") // the fake's dynamic cast target
+	// socketPath reads runtimeDir, which was set from the real environment; the tests' own IPC
+	// must reach the test decks, not the live ones.
+	runtimeDir = filepath.Join(scratch, "run")
+	for _, dir := range []string{fakes, videos, runtimeDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	for name, body := range map[string]string{"niri": fakeNiri, "dms": fakeDMS, "mpv": fmt.Sprintf(fakeMPV, realMPV)} {
+		if err := os.WriteFile(filepath.Join(fakes, name), []byte(body), 0o755); err != nil {
+			return err
+		}
+	}
+	for name, value := range map[string]string{
+		"PATH": fakes + ":" + os.Getenv("PATH"), "NIRI_LOG": niriLog, "NIRI_CAST": niriCast,
+		"XDG_RUNTIME_DIR": runtimeDir, "CLIPBOARD": "",
+	} {
+		os.Setenv(name, value)
+	}
+	if niri, _ := exec.LookPath("niri"); niri != filepath.Join(fakes, "niri") {
+		return errors.New("fake niri is not first on PATH; refusing to run against the real cast")
+	}
+
+	decksPath = filepath.Join(scratch, "decks")
+	build := exec.Command("go", "build", "-o", decksPath, ".")
+	build.Stdout, build.Stderr = os.Stderr, os.Stderr
+	if err := build.Run(); err != nil {
+		return fmt.Errorf("building decks: %w", err)
+	}
+
+	// Sparse keyframes (every 5 s) so a sloppy keyframe seek would show up in the rewind check.
+	for name, source := range map[string]string{"long.mp4": "testsrc=d=30:r=30", "clip1.mp4": "testsrc=d=1:r=30"} {
+		encode := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source,
+			"-c:v", "libx264", "-g", "150", "-pix_fmt", "yuv420p", video(name))
+		encode.Stderr = os.Stderr
+		if err := encode.Run(); err != nil {
+			return fmt.Errorf("encoding %s: %w", name, err)
+		}
+	}
+	clip, err := os.ReadFile(video("clip1.mp4"))
+	if err != nil {
+		return err
+	}
+	for _, name := range []string{"clip2.mp4", "clip3.mp4", "clip4.mp4"} {
+		if err := os.WriteFile(video(name), clip, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func fresh(t *testing.T) {
+	t.Helper()
+	quitDecks()
+	os.Remove(niriCast)
+	if err := os.WriteFile(niriLog, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func quitDecks() {
+	for _, deck := range decks {
+		if !isRunning(deck) {
+			continue
+		}
+		ipc(deck, "quit")
+		for deadline := time.Now().Add(5 * time.Second); isRunning(deck) && time.Now().Before(deadline); {
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+}
+
+func video(name string) string { return filepath.Join(videos, name) }
+
+// runDecks runs decks, which must succeed, and returns its stdout.
+func runDecks(t *testing.T, args ...string) string {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	cmd := exec.Command(decksPath, args...)
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("decks %s failed: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String()
+}
+
+// failDecks runs decks, which must fail, and returns its error message.
+func failDecks(t *testing.T, args ...string) string {
+	t.Helper()
+	var stderr bytes.Buffer
+	cmd := exec.Command(decksPath, args...)
+	cmd.Stderr = &stderr
+	if cmd.Run() == nil {
+		t.Fatalf("decks %s should have failed", strings.Join(args, " "))
+	}
+	return strings.TrimSpace(stderr.String())
+}
+
+// startDecks runs decks in the background, for commands that block or that a test kills.
+func startDecks(t *testing.T, args ...string) (*exec.Cmd, *bytes.Buffer) {
+	t.Helper()
+	var stderr bytes.Buffer
+	cmd := exec.Command(decksPath, args...)
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return cmd, &stderr
+}
+
+func waitExit(t *testing.T, cmd *exec.Cmd) int {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+		return cmd.ProcessState.ExitCode()
+	case <-time.After(5 * time.Second):
+		cmd.Process.Kill()
+		t.Fatalf("decks %s still running", strings.Join(cmd.Args[1:], " "))
+		return 0
+	}
+}
+
+// onAir is the deck decks reports as live, or "".
+func onAir(t *testing.T) string {
+	t.Helper()
+	for _, line := range lines(runDecks(t, "status")) {
+		if len(line) >= 6 && line[2:6] == "LIVE" {
+			return line[:1]
+		}
+	}
+	return ""
+}
+
+// recordEvents collects the deck's mpv events until the returned stop is called. mpv broadcasts
+// events to every IPC client, so a second connection sees what decks makes a deck do.
+func recordEvents(t *testing.T, deck string) (stop func() []string) {
+	t.Helper()
+	conn, err := net.Dial("unix", socketPath(deck))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events []string
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		messages := json.NewDecoder(conn)
+		for {
+			var message struct {
+				Event string `json:"event"`
+			}
+			if messages.Decode(&message) != nil {
+				return
+			}
+			events = append(events, message.Event)
+		}
+	}()
+	return func() []string {
+		conn.Close()
+		<-done
+		return events
+	}
+}
+
+func sampleBrightness(t *testing.T, deck string, action func()) []float64 {
+	t.Helper()
+	var levels []float64
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if level, err := get[float64](deck, "brightness"); err == nil {
+				levels = append(levels, level)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}()
+	action()
+	close(stop)
+	<-done
+	return append(levels, prop[float64](t, deck, "brightness"))
+}
+
+type entry struct {
+	Filename string `json:"filename"`
+	Current  bool   `json:"current"`
+}
+
+func prop[T any](t *testing.T, deck, name string) T {
+	t.Helper()
+	value, err := get[T](deck, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return value
+}
+
+// raw is a property's JSON, for properties mpv reports as more than one type (keep-open: true or "always").
+func raw(t *testing.T, deck, name string) string {
+	t.Helper()
+	return string(prop[json.RawMessage](t, deck, name))
+}
+
+func send(t *testing.T, deck string, command ...any) json.RawMessage {
+	t.Helper()
+	data, err := ipc(deck, command...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func title(t *testing.T, deck string) string {
+	t.Helper()
+	var expanded string
+	if err := json.Unmarshal(send(t, deck, "expand-text", prop[string](t, deck, "title")), &expanded); err != nil {
+		t.Fatal(err)
+	}
+	return expanded
+}
+
+func names(t *testing.T, deck string) []string {
+	t.Helper()
+	var names []string
+	for _, e := range prop[[]entry](t, deck, "playlist") {
+		names = append(names, filepath.Base(e.Filename))
+	}
+	return names
+}
+
+func niriCalls(t *testing.T) string {
+	t.Helper()
+	calls, err := os.ReadFile(niriLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(calls)
+}
+
+func lines(s string) []string { return strings.Split(strings.TrimRight(s, "\n"), "\n") }
+
+func waitUntil(t *testing.T, condition func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); !condition(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for mpv")
+		}
+	}
+}
+
+func assert(t *testing.T, ok bool, why string) {
+	t.Helper()
+	if !ok {
+		t.Fatal(why)
+	}
+}
+
+func assertEqual[T comparable](t *testing.T, got, want T) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func assertNames(t *testing.T, deck string, want ...string) {
+	t.Helper()
+	if got := names(t, deck); !slices.Equal(got, want) {
+		t.Fatalf("deck %s playlist: got %v, want %v", deck, got, want)
+	}
+}
