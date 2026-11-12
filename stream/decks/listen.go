@@ -1,0 +1,191 @@
+package main
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const deckPollInterval = 2 * time.Second
+
+// listen queues every video plumbed to the deck port, until both decks quit. While it holds the port,
+// the plumber delivers there instead of running the rule's fallback.
+func listen(ctx context.Context) error {
+	// The plumber copies a message to every reader of a port, so a second listener would queue twice.
+	lock, err := os.OpenFile(filepath.Join(runtimeDir, "decks-listen.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("decks listen is already running")
+	}
+
+	ctx, stop := context.WithCancelCause(ctx)
+	decksQuit := errors.New("both decks quit")
+	go func() {
+		for sleep(ctx, deckPollInterval) == nil {
+			if !isRunning(decks[0]) && !isRunning(decks[1]) {
+				stop(decksQuit)
+			}
+		}
+	}()
+
+	read := exec.CommandContext(ctx, "/usr/lib/plan9/bin/9p", "read", "plumb/deck")
+	// Killed with the listener: an orphaned reader would hold the port open and swallow every video.
+	read.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM}
+	read.Stderr = os.Stderr
+	out, err := read.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err := read.Start(); err != nil {
+		return err
+	}
+	messages := bufio.NewReader(out)
+	for {
+		video, err := readPlumbData(messages)
+		if err != nil {
+			break
+		}
+		queuePlumbed(ctx, video)
+	}
+	err = read.Wait()
+	if errors.Is(context.Cause(ctx), decksQuit) {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	err = fmt.Errorf("reading plumb/deck: %w", cmp.Or(err, io.ErrUnexpectedEOF))
+	// Run detached, so stderr is gone; without this, plumbed videos would quietly fall back to mpv.
+	notify("decks listen stopped", err.Error())
+	return err
+}
+
+// queuePlumbed asks which deck gets the video, with a rofi picker that preselects the likely one.
+func queuePlumbed(ctx context.Context, video string) {
+	onAir, err := liveDeck()
+	if err != nil {
+		notify("decks: queue failed", err.Error())
+		return
+	}
+	// Suggest the off-air deck only once it's open: with one deck in use, append to the live one rather
+	// than launching a second. Before the first `decks live`, a is the deck start_stream puts on air.
+	suggested := cmp.Or(onAir, decks[0])
+	if isRunning(otherDeck(suggested)) {
+		suggested = otherDeck(suggested)
+	}
+	choices := []string{suggested, otherDeck(suggested), "mpv"}
+	labels := make([]string, len(choices))
+	for i, choice := range choices {
+		labels[i] = choiceLabel(choice, onAir)
+	}
+
+	picked, err := pick(ctx, video, labels)
+	if errors.Is(err, errCancelled) {
+		return
+	}
+	if err != nil {
+		notify("decks: queue failed", err.Error())
+		return
+	}
+	if choices[picked] == "mpv" {
+		openInMPV(video)
+		return
+	}
+	deck := choices[picked]
+	if err := load(ctx, deck, false, []string{video}); err != nil {
+		notify("decks: queue failed", err.Error())
+		return
+	}
+	count, _ := get[int](deck, "playlist-count")
+	notify(fmt.Sprintf("queued on %s (%d in playlist)", deck, count), video)
+}
+
+func choiceLabel(choice, onAir string) string {
+	switch {
+	case choice == "mpv":
+		return "mpv window"
+	case !isRunning(choice):
+		return choice + " · not open"
+	}
+	state := "off air"
+	if choice == onAir {
+		state = "live"
+	}
+	count, _ := get[int](choice, "playlist-count")
+	return fmt.Sprintf("%s · %s · %d in playlist", choice, state, count)
+}
+
+var errCancelled = errors.New("cancelled")
+
+// pick shows labels in rofi under message and returns the index chosen; Escape is errCancelled.
+func pick(ctx context.Context, message string, labels []string) (int, error) {
+	// -mesg takes Pango markup, and URLs carry & that would break it.
+	cmd := exec.CommandContext(ctx, "rofi", "-dmenu", "-no-custom", "-format", "i", "-p", "queue",
+		"-mesg", html.EscapeString(message))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM} // no picker left open by a killed listener
+	cmd.Stdin = strings.NewReader(strings.Join(labels, "\n"))
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return 0, errCancelled
+	}
+	if err != nil {
+		return 0, fmt.Errorf("rofi: %w", err)
+	}
+	index, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || index < 0 || index >= len(labels) {
+		return 0, fmt.Errorf("rofi: unexpected choice %q", out)
+	}
+	return index, nil
+}
+
+// openInMPV does what the plumbing rule's fallback would have, had no listener held the port.
+func openInMPV(video string) {
+	cmd := exec.Command("mpv", "--force-window=immediate", video)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		notify("decks: mpv failed", err.Error())
+		return
+	}
+	go cmd.Wait()
+}
+
+// readPlumbData reads one plumb message and returns its data. The format is six newline-ended
+// header lines (src, dst, wdir, type, attr, ndata), then exactly ndata bytes with no terminator.
+func readPlumbData(r *bufio.Reader) (string, error) {
+	var ndata string
+	for range 6 {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			return "", err
+		}
+		ndata = line[:len(line)-1]
+	}
+	n, err := strconv.Atoi(ndata)
+	if err != nil {
+		return "", fmt.Errorf("plumb message: bad ndata %q", ndata)
+	}
+	data := make([]byte, n)
+	if _, err := io.ReadFull(r, data); err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
+func notify(summary, body string) {
+	exec.Command("dms", "notify", summary, body, "--app", "decks").Run()
+}

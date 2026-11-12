@@ -24,6 +24,8 @@ const usage = `Two mpv decks, a and b, swapped on the niri dynamic cast like DJ 
 Loading (a video is a URL or a file path; with none given, each clipboard line is one):
   decks load <deck> [video...]    replace the deck's playlist, paused
   decks queue <deck> [video...]   append to the deck's playlist
+  decks listen                    ask in rofi which deck gets each video plumbed to the deck port,
+                                  until both decks quit
 
 Playlist (entries are numbered as in ` + "`decks status`" + `):
   decks next <deck>               skip to the deck's next entry
@@ -89,6 +91,8 @@ func run(ctx context.Context, args []string) error {
 		return live(ctx, otherDeck(deck), true)
 	case len(args) == 1 && args[0] == "swap-after":
 		return swapAfter(ctx)
+	case len(args) == 1 && args[0] == "listen":
+		return listen(ctx)
 	case len(args) < 2 || !isDeck(args[1]):
 		return errUsage
 	}

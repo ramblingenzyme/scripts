@@ -22,6 +22,9 @@ ACTIVE_WORKSPACE=$2
 mapfile -t VIDEOS < "$TMPFILE"
 decks load a "${VIDEOS[@]}"
 decks loop a on
+# Plumbed videos go to a deck picker while the decks are up; it exits once both decks quit.
+# Detached into its own session so closing this terminal doesn't take it down mid-stream.
+setsid -f decks listen </dev/null >/dev/null 2>&1
 MPV_ID=$(decks window a)
 
 launch OBS_ID obs

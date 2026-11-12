@@ -4,7 +4,7 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 
 | Directory | |
 |---|---|
-| `stream/` | `decks`, two mpv decks swapped on the niri dynamic cast, and the stream launcher scripts. Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf` |
+| `stream/` | `decks`, two mpv decks swapped on the niri dynamic cast, and the stream launcher scripts. Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf`; `decks listen` queues plumbed videos through a rofi picker |
 | `plumbing/` | plan9port plumber setup: rules, niri binds, and the `plumb-selection` daemon |
 | `tablet-mode/` | ThinkPad X13 tablet-mode daemon and its DMS plugin |
 | `homelab/` | clients for homelab services: `magnet` (transmission), `paperless` (paperless-ngx) |
@@ -25,6 +25,6 @@ Go programs are built at install time, so after changing one, run `./install` ag
 go test ./...
 ```
 
-`stream/decks` has end-to-end tests that drive real mpv decks headlessly against fake niri and dms, so they need mpv and ffmpeg and take about 30 s; `-short` skips them.
+`stream/decks` has end-to-end tests that drive real mpv decks headlessly against fake niri, dms and rofi and a scratch plumber, so they need mpv, ffmpeg and plan9port and take about 30 s; `-short` skips them.
 
 Languages: bash and Go, with one root `go.mod` for all Go programs.

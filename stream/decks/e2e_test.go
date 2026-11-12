@@ -6,9 +6,10 @@ package main
 // it and its exit codes are tested too. The tests watch the decks through mpv's IPC with decks'
 // own client (mpv.go), but never call decks' commands directly.
 //
-// Safe to run while live: decks get their own runtime dir, and niri, dms and mpv are fakes on PATH
-// (the mpv fake runs the real one without video or audio output), so the real cast and clipboard
-// are never touched. Needs mpv and ffmpeg; skipped with -short.
+// Safe to run while live: decks get their own runtime dir and plumber namespace, and niri, dms, rofi
+// and mpv are fakes on PATH (the mpv fake runs the real one without video or audio output), so the
+// real cast, clipboard and plumber are never touched. Needs mpv, ffmpeg and plan9port; skipped
+// with -short.
 
 import (
 	"bytes"
@@ -54,7 +55,19 @@ esac
 const fakeDMS = "#!/bin/sh\nprintf \"%s\" \"$CLIPBOARD\"\n"
 const fakeMPV = "#!/bin/sh\nexec %s --vo=null --ao=null \"$@\"\n"
 
-var decksPath, videos, niriLog, niriCast string
+// The rofi fake logs the labels it was shown and answers with the next line of $ROFI_PICKS; an empty
+// line is Escape.
+const fakeRofi = `#!/bin/sh
+cat > "$ROFI_LOG"
+pick=$(head -n 1 "$ROFI_PICKS")
+sed -i 1d "$ROFI_PICKS"
+[ -n "$pick" ] || exit 1
+echo "$pick"
+`
+
+const plan9 = "/usr/lib/plan9/bin/"
+
+var decksPath, videos, niriLog, niriCast, rofiLog, rofiPicks string
 
 func TestMain(m *testing.M) {
 	flag.Parse()
@@ -76,6 +89,12 @@ func runE2E(m *testing.M) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
+	stopPlumber, err := startPlumber(scratch)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer stopPlumber()
 	defer quitDecks()
 	return m.Run()
 }
@@ -353,6 +372,55 @@ func TestHelp(t *testing.T) {
 
 // --- harness ---
 
+func TestListenOneDeck(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "live", "a")
+	listener := startListening(t, "0")
+	plumbVideo(t, video("clip1.mp4"))
+	waitUntil(t, func() bool { return len(names(t, "a")) == 2 })
+	assertNames(t, "a", "long.mp4", "clip1.mp4")
+	assertEqual(t, rofiLabels(t), "a · live · 1 in playlist|b · not open|mpv window")
+	assert(t, !isRunning("b"), "one deck in use: no second deck launched")
+	quitDecks()
+	assertEqual(t, waitExit(t, listener), 0)
+}
+
+func TestListenTwoDecks(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "live", "a")
+	runDecks(t, "queue", "b", video("clip2.mp4"))
+	startListening(t, "0")
+	plumbVideo(t, video("clip1.mp4"))
+	waitUntil(t, func() bool { return len(names(t, "b")) == 2 })
+	assertNames(t, "b", "clip2.mp4", "clip1.mp4")
+	assertNames(t, "a", "long.mp4")
+	assertEqual(t, rofiLabels(t), "b · off air · 1 in playlist|a · live · 1 in playlist|mpv window")
+}
+
+func TestListenPicksOtherDeckAndCancels(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "live", "a")
+	runDecks(t, "queue", "b", video("clip2.mp4"))
+	startListening(t, "", "1") // Escape, then the second choice
+	plumbVideo(t, video("clip1.mp4"))
+	plumbVideo(t, video("clip3.mp4"))
+	// Messages are handled in order, so once clip3 lands, clip1 was already dropped.
+	waitUntil(t, func() bool { return len(names(t, "a")) == 2 })
+	assertNames(t, "a", "long.mp4", "clip3.mp4")
+	assertNames(t, "b", "clip2.mp4")
+}
+
+func TestListenOnlyOnce(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	startListening(t, "")
+	plumbVideo(t, video("clip1.mp4")) // accepted, so the first listener is up and holds the lock
+	assert(t, strings.Contains(failDecks(t, "listen"), "already running"), "a second listener would queue everything twice")
+}
+
 func setup(scratch string) error {
 	realMPV, err := exec.LookPath("mpv")
 	if err != nil {
@@ -362,6 +430,8 @@ func setup(scratch string) error {
 	videos = filepath.Join(scratch, "videos")
 	niriLog = filepath.Join(scratch, "niri.log")
 	niriCast = filepath.Join(scratch, "niri.cast") // the fake's dynamic cast target
+	rofiLog = filepath.Join(scratch, "rofi.log")
+	rofiPicks = filepath.Join(scratch, "rofi.picks")
 	// socketPath reads runtimeDir, which was set from the real environment; the tests' own IPC
 	// must reach the test decks, not the live ones.
 	runtimeDir = filepath.Join(scratch, "run")
@@ -370,14 +440,16 @@ func setup(scratch string) error {
 			return err
 		}
 	}
-	for name, body := range map[string]string{"niri": fakeNiri, "dms": fakeDMS, "mpv": fmt.Sprintf(fakeMPV, realMPV)} {
+	for name, body := range map[string]string{
+		"niri": fakeNiri, "dms": fakeDMS, "mpv": fmt.Sprintf(fakeMPV, realMPV), "rofi": fakeRofi,
+	} {
 		if err := os.WriteFile(filepath.Join(fakes, name), []byte(body), 0o755); err != nil {
 			return err
 		}
 	}
 	for name, value := range map[string]string{
 		"PATH": fakes + ":" + os.Getenv("PATH"), "NIRI_LOG": niriLog, "NIRI_CAST": niriCast,
-		"XDG_RUNTIME_DIR": runtimeDir, "CLIPBOARD": "",
+		"XDG_RUNTIME_DIR": runtimeDir, "CLIPBOARD": "", "ROFI_LOG": rofiLog, "ROFI_PICKS": rofiPicks,
 	} {
 		os.Setenv(name, value)
 	}
@@ -432,6 +504,69 @@ func quitDecks() {
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
+}
+
+// startPlumber runs a plumber for the tests alone, in its own namespace, with one rule that sends
+// everything to the deck port.
+func startPlumber(scratch string) (stop func(), err error) {
+	namespace := filepath.Join(scratch, "ns")
+	rules := filepath.Join(scratch, "plumbing")
+	if err := os.MkdirAll(namespace, 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(rules, []byte("type is text\ndata matches '.*'\nplumb to deck\n"), 0o644); err != nil {
+		return nil, err
+	}
+	os.Setenv("NAMESPACE", namespace)
+	plumber := exec.Command(plan9+"plumber", "-f", "-p", rules)
+	plumber.Stderr = os.Stderr
+	// Its own group, so stopping it also stops the 9pserve it starts.
+	plumber.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := plumber.Start(); err != nil {
+		return nil, err
+	}
+	stop = func() { syscall.Kill(-plumber.Process.Pid, syscall.SIGKILL); plumber.Wait() }
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(namespace, "plumb")); err == nil {
+			return stop, nil
+		}
+		if time.Now().After(deadline) {
+			stop()
+			return nil, errors.New("test plumber didn't start")
+		}
+	}
+}
+
+// startListening runs decks listen with rofi answering picks in turn.
+func startListening(t *testing.T, picks ...string) *exec.Cmd {
+	t.Helper()
+	if err := os.WriteFile(rofiPicks, []byte(strings.Join(picks, "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	listener, _ := startDecks(t, "listen")
+	t.Cleanup(func() {
+		if listener.ProcessState == nil {
+			listener.Process.Kill()
+			listener.Wait()
+		}
+	})
+	return listener
+}
+
+// plumbVideo sends a video to the deck port, retrying until the listener has the port open: until
+// then the plumber refuses the message, as the test rule has no fallback.
+func plumbVideo(t *testing.T, video string) {
+	t.Helper()
+	waitUntil(t, func() bool { return exec.Command(plan9+"plumb", "-d", "deck", video).Run() == nil })
+}
+
+func rofiLabels(t *testing.T) string {
+	t.Helper()
+	log, err := os.ReadFile(rofiLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(lines(string(log)), "|")
 }
 
 func video(name string) string { return filepath.Join(videos, name) }
