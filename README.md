@@ -17,15 +17,30 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 ./install
 ```
 
-Installs the Go programs into `~/go/bin` and links every other executable into `~/.local/bin`; both need to be on `PATH`. Then it runs each directory's own `install`, if it has one, for setup particular to that feature. Steps a script shouldn't take, like adding a niri `include` to the dotfiles, are in the feature's README.
+Installs the Go programs into `~/go/bin` and links every other executable into `~/.local/bin`; both need to be on `PATH`. Then it runs each directory's own `install`, if it has one, for setup particular to that feature. Steps a script shouldn't take, like adding a niri `include` to the dotfiles, are in the feature's README; config and secrets are below.
 
-The `homelab/` scripts read their service URLs from `homelab/config`, which git ignores. Start from the example:
+Go programs are built at install time, so after changing one, run `./install` again. Linked scripts take effect immediately.
+
+## Config and secrets
+
+The `homelab/` scripts need their service URLs and some credentials, none of which go in git. Each script says what's missing if this isn't done.
+
+**Service URLs** live in `homelab/config`, which git ignores. Copy the example and fill in each service's base URL, without a trailing slash; the scripts add the API path:
 
 ```sh
 cp homelab/config.example homelab/config
 ```
 
-Go programs are built at install time, so after changing one, run `./install` again. Linked scripts take effect immediately.
+**Secrets** go in the keyring through the Secret Service. Each `store` prompts for the value, so it never lands in shell history:
+
+| Script | Secret | Store with |
+|---|---|---|
+| `paperless` | API token (paperless: My Profile → API Auth Token) | `secret-tool store --label='Paperless API token' service paperless` |
+| `adguard` | web UI login, as `user:password` | `secret-tool store --label='AdGuard Home' service adguard` |
+
+`magnet` needs none; Transmission's RPC only asks for its session-ID handshake.
+
+The Secret Service is KWallet's `ksecretd`, which needs the D-Bus activation file from the dotfiles' `kwallet` package (`stow kwallet` in `~/etc`). Without it, `secret-tool` fails with `The name org.freedesktop.secrets was not provided by any .service files`.
 
 ## Tests
 
