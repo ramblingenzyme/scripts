@@ -1,0 +1,43 @@
+#!/bin/bash
+set -e
+
+# Launches a command and waits to be able to find the Niri window ID via the PID
+# Writes it into a variable name from the first argument
+launch() {
+  "${@:2}" &
+  local PID=$!
+  local WID=""
+
+  while [[ -z "$WID" ]]; do
+    sleep 0.2
+    WID=$(niri msg -j windows | jq ".[] | select(.pid == $PID) | .id")
+  done
+
+  printf -v "$1" '%s' "$WID"
+}
+
+TMPFILE=$1
+ACTIVE_WORKSPACE=$2
+DECKS="$(dirname "$(realpath "$0")")/decks"
+
+mapfile -t VIDEOS < "$TMPFILE"
+"$DECKS" load a "${VIDEOS[@]}"
+"$DECKS" loop a on
+MPV_ID=$("$DECKS" window a)
+
+launch OBS_ID obs
+# These don't stick around and return a PID, look into if there's another way to detect the new window
+# Possibly find the array of firefox window IDs before launching and find the new one
+firefox --new-window "https://dashboard.kick.com/stream"
+firefox --new-tab "https://kick.com/popout/ramblingenzyme/chat"
+
+# Make sure all windows are on the same workspace
+niri msg action move-window-to-workspace $ACTIVE_WORKSPACE --window-id "$OBS_ID"
+# niri msg action move-window-to-workspace $ACTIVE_WORKSPACE --id "$CHAT_ID"
+niri msg action move-window-to-workspace $ACTIVE_WORKSPACE --window-id "$MPV_ID"
+
+# niri only accepts a dynamic cast target once something captures it, so wait for OBS's capture
+until niri msg -j casts | jq -e 'any(.is_dynamic_target)' > /dev/null; do
+  sleep 0.2
+done
+"$DECKS" live a

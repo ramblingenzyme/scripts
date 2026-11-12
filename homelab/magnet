@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Adds a magnet link or .torrent URL to transmission on the homelab.
+#   magnet <link>
+# Reports by notification too, since the plumber runs it without a terminal.
+set -uo pipefail
+
+RPC=https://transmission.lab.ramblingenzy.me/transmission/rpc
+
+report() {
+  echo "$1${2:+: $2}"
+  dms notify "$1" "${2:-}" --app magnet >/dev/null 2>&1
+}
+
+link=${1:?usage: magnet <link>}
+body=$(jq -nc --arg link "$link" '{method: "torrent-add", arguments: {filename: $link}}')
+
+# Transmission's CSRF guard: the first request gets a 409 carrying the session id to retry with.
+session=$(curl -s -o /dev/null -D - "$RPC" | tr -d '\r' | sed -n 's/^x-transmission-session-id: *//Ip')
+if ! reply=$(curl -sf -H "X-Transmission-Session-Id: $session" -d "$body" "$RPC"); then
+  report "magnet failed" "transmission unreachable"
+  exit 1
+fi
+
+result=$(jq -r .result <<<"$reply")
+if [[ $result != success ]]; then
+  report "magnet failed" "$result"
+  exit 1
+fi
+name=$(jq -r '.arguments | (.["torrent-added"] // .["torrent-duplicate"]).name' <<<"$reply")
+if jq -e '.arguments | has("torrent-duplicate")' <<<"$reply" >/dev/null; then
+  report "already added" "$name"
+else
+  report "added" "$name"
+fi

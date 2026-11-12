@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Installs every tool in this repo: Go programs into ~/go/bin, scripts linked into ~/.local/bin,
+# then each directory's own install hook, if it has one, for what's particular to it.
+# What a script shouldn't do (editing the niri config in the dotfiles) is in each directory's README.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+
+go install ./...
+
+mkdir -p ~/.local/bin
+for file in */*; do
+  # test_* scripts are run from the repo and install hooks by this script, not from PATH
+  [[ -f $file && -x $file && ${file##*/} != test_* && ${file##*/} != install ]] || continue
+  ln -sfn "$PWD/$file" ~/.local/bin/
+done
+
+for hook in */install; do
+  [[ -x $hook ]] && "$hook"
+done

@@ -1,0 +1,38 @@
+#!/bin/bash
+set -e
+# stream.sh
+
+ACTIVE_WORKSPACE=$(niri msg -j workspaces | jq '.[] | select(.is_focused == true) | .idx')
+
+DIRS=("$@")
+[[ ${#DIRS[@]} -eq 0 ]] && DIRS=(".")
+
+TMPFILE=$(mktemp /tmp/stream-XXXX.txt)
+
+for DIR in "${DIRS[@]}"; do
+  SESSION_FILE=$(mktemp /tmp/stream-session-XXXX.txt)
+  yazi "$DIR" --chooser-file="$SESSION_FILE"
+  cat "$SESSION_FILE" >> "$TMPFILE"
+  echo >> "$TMPFILE"
+  rm "$SESSION_FILE"
+done
+
+[[ ! -s "$TMPFILE" ]] && { echo "No files selected."; rm "$TMPFILE"; exit 1; }
+
+# Filter to video only in case other files sneak in
+grep -iE "\.(mkv|mp4|avi|webm)$" "$TMPFILE" > "${TMPFILE}.filtered"
+mv "${TMPFILE}.filtered" "$TMPFILE"
+
+${EDITOR:-nano} "$TMPFILE"
+
+# This is so the user can edit down which files should get subtitles fetched
+SUBS_FILE=$(mktemp /tmp/stream-subs-XXXX.txt)
+cp "$TMPFILE" "$SUBS_FILE"
+# TODO: filter through files which already have .srt files which will get picked up automatically, i.e. same filename
+
+${EDITOR:-nano} "$SUBS_FILE"
+
+# TODO: check if there are any lines left in the file & skip subtitle downloads if none
+xargs -d '\n' subliminal download -l en < "$SUBS_FILE" || { echo "subliminal failed, aborting."; exit 1; }
+
+start_stream $TMPFILE $ACTIVE_WORKSPACE

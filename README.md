@@ -1,0 +1,22 @@
+# scripts
+
+Tools that only make sense on my machine, one directory per feature. Each directory holds everything the feature needs (code, config, niri snippets), so changing or removing a feature touches one place.
+
+| Directory | |
+|---|---|
+| `stream/` | `decks`, two mpv decks swapped on the niri dynamic cast, and the stream launcher scripts. Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf` |
+| `plumbing/` | plan9port plumber setup: rules, niri binds, and the `plumb-selection` daemon |
+| `tablet-mode/` | ThinkPad X13 tablet-mode daemon and its DMS plugin |
+| `homelab/` | clients for homelab services: `magnet` (transmission), `paperless` (paperless-ngx) |
+
+## Install
+
+```sh
+./install
+```
+
+Installs the Go programs into `~/go/bin` and links every other executable into `~/.local/bin`; both need to be on `PATH`. Then it runs each directory's own `install`, if it has one, for setup particular to that feature. Steps a script shouldn't take, like adding a niri `include` to the dotfiles, are in the feature's README.
+
+Go programs are built at install time, so after changing one, run `./install` again. Linked scripts take effect immediately.
+
+Languages: bash, Python and Go, with one root `go.mod` for all Go programs.

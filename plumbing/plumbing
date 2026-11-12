@@ -1,0 +1,34 @@
+# Rules are tried top to bottom; the first full match wins.
+# Reload after editing: 9p write plumb/rules < $HOME/lib/plumbing
+
+# video pages yt-dlp understands, and direct media links
+type is text
+data matches 'https?://(www\.|m\.)?(youtube\.com/(watch|shorts/|live/)|youtu\.be/|twitch\.tv/|vimeo\.com/|kick\.com/)[^ 	]*'
+plumb start mpv --force-window=immediate $0
+
+type is text
+data matches 'https?://[^ 	]+\.(mp4|mkv|webm|m3u8)(\?[^ 	]*)?'
+plumb start mpv --force-window=immediate $0
+
+type is text
+data matches 'magnet:\?[^ 	]+'
+plumb start magnet $0
+
+type is text
+data matches 'https?://[^ 	]+'
+plumb start firefox $0
+
+type is text
+data matches '.+\.(pdf|PDF)'
+arg isfile $0
+plumb start zathura $file
+
+type is text
+data matches '.+\.(epub|EPUB)'
+arg isfile $0
+plumb start foot epy $file
+
+type is text
+data matches '.+\.(jpe?g|JPE?G|png|PNG|gif|GIF|webp|WEBP)'
+arg isfile $0
+plumb start feh $file

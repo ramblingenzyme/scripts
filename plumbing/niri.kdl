@@ -1,0 +1,14 @@
+// Included from the main niri config.
+
+environment {
+    // Fixed, so the plumber and its clients agree regardless of which DISPLAY xwayland-satellite gets.
+    NAMESPACE "/run/user/1000/plan9"
+}
+
+spawn-sh-at-startup "mkdir -p -m 700 $NAMESPACE && /usr/lib/plan9/bin/plumber"
+spawn-at-startup "plumb-selection"
+
+binds {
+    Mod+O { spawn "plumb-selection" "send"; }
+    Mod+MouseMiddle { spawn "plumb-selection" "send"; }
+}

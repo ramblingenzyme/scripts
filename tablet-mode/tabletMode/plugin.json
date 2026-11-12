@@ -1,0 +1,10 @@
+{
+  "id": "tabletMode",
+  "name": "Tablet Mode",
+  "description": "Rotation lock control for tablet mode",
+  "version": "1.0.0",
+  "author": "ramb",
+  "type": "widget",
+  "icon": "screen_rotation",
+  "component": "./TabletMode.qml"
+}

@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Uploads documents to paperless-ngx on the homelab, which files and OCRs them in the background.
+#   paperless <file>...
+# Reads the API token from the Secret Service; store it with:
+#   secret-tool store --label='Paperless API token' service paperless
+set -uo pipefail
+
+API=https://paperless.lab.ramblingenzy.me/api
+
+(( $# )) || { echo "usage: paperless <file>..." >&2; exit 2; }
+token=$(secret-tool lookup service paperless) || { echo "no paperless token in the Secret Service" >&2; exit 1; }
+
+failed=0
+for file; do
+  # The header goes in on stdin so the token never shows up in the process list.
+  if reply=$(curl -sS --fail-with-body -H @- -F "document=@\"$file\"" "$API/documents/post_document/" <<<"Authorization: Token $token"); then
+    echo "queued: $file"
+  else
+    echo "failed: $file: $reply" >&2
+    failed=1
+  fi
+done
+exit $failed

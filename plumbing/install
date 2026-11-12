@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The plumber reads its rules from ~/lib/plumbing at startup.
+set -euo pipefail
+mkdir -p ~/lib
+ln -sfn "$(dirname "$(realpath "$0")")/plumbing" ~/lib/plumbing
