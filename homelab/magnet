@@ -9,7 +9,7 @@ source "$(dirname "$(realpath "$0")")/config" 2>/dev/null || true
 
 report() {
   echo "$1${2:+: $2}"
-  dms notify "$1" "${2:-}" --app magnet >/dev/null 2>&1
+  notify-send -a magnet "$1" "${2:-}" >/dev/null 2>&1
 }
 
 link=${1:?usage: magnet <link>}

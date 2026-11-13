@@ -184,5 +184,5 @@ func readPlumbData(r *bufio.Reader) (string, error) {
 }
 
 func notify(summary, body string) {
-	exec.Command("dms", "notify", summary, body, "--app", "decks").Run()
+	exec.Command("notify-send", "-a", "decks", summary, body).Run()
 }

@@ -6,7 +6,7 @@ package main
 // it and its exit codes are tested too. The tests watch the decks through mpv's IPC with decks'
 // own client (mpv.go), but never call decks' commands directly.
 //
-// Safe to run while live: decks get their own runtime dir and plumber namespace, and niri, dms, rofi
+// Safe to run while live: decks get their own runtime dir and plumber namespace, and niri, dms, notify-send, rofi
 // and mpv are fakes on PATH (the mpv fake runs the real one without video or audio output), so the
 // real cast, clipboard and plumber are never touched. Needs mpv, ffmpeg and plan9port; skipped
 // with -short.
@@ -441,7 +441,7 @@ func setup(scratch string) error {
 		}
 	}
 	for name, body := range map[string]string{
-		"niri": fakeNiri, "dms": fakeDMS, "mpv": fmt.Sprintf(fakeMPV, realMPV), "rofi": fakeRofi,
+		"niri": fakeNiri, "dms": fakeDMS, "notify-send": "#!/bin/sh\n", "mpv": fmt.Sprintf(fakeMPV, realMPV), "rofi": fakeRofi,
 	} {
 		if err := os.WriteFile(filepath.Join(fakes, name), []byte(body), 0o755); err != nil {
 			return err

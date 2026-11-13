@@ -15,7 +15,7 @@ mkdir -p "$(dirname "$LOG")"
 exec >>"$LOG" 2>&1
 echo "--- $(date -Is) $card"
 
-notify() { dms notify "$1" "${2:-}" --app photos; }
+notify() { notify-send -a photos "$1" "${2:-}"; }
 fail() {
   echo "failed: $1"
   notify "photo import failed" "$1; card left mounted. Log: $LOG"

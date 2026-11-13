@@ -42,7 +42,7 @@ month_arg() {
 }
 
 # Successes go out as low urgency, so the notification daemon can file them without a popup;
-# dms notify has no urgency flag. Failures (die) stay normal and pop up.
+# failures (die) stay normal and pop up.
 notify() {
   echo "$1${2:+: $2}"
   notify-send -u low -a photos "$1" "${2:-}"
@@ -50,7 +50,7 @@ notify() {
 
 die() {
   echo "photo-month $command: $1" >&2
-  dms notify "photo-month $command failed" "$1" --app photos
+  notify-send -a photos "photo-month $command failed" "$1"
   exit 1
 }
 # Anything that fails without its own message still gets a notification.

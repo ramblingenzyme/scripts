@@ -76,9 +76,9 @@ detach() {
 if [[ ${1:-} == --report ]]; then
   shift
   if output=$("$@" 2>&1); then
-    dms notify "$*" "$output" --app actions
+    notify-send -a actions "$*" "$output"
   else
-    dms notify "$* failed" "$output" --app actions
+    notify-send -a actions "$* failed" "$output"
   fi
   exit
 fi
