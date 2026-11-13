@@ -1,0 +1,22 @@
+# launcher
+
+`actions`, a rofi menu (Mod+Ctrl+Space) of the repo's hand-run actions, one submenu per feature: adguard (pause, resume, status), photos (get or clear a month, push exports, back up) and stream (start). Month pickers list what's actually on the NAS, or fetched locally. Actions run detached and report by notification.
+
+To add one, add an `entry` line to that feature's `menu_` function in `actions`; a new feature gets its own `menu_` function and an entry in `menu_top`.
+
+| File | |
+|---|---|
+| `actions` | the menu, in rofi's script mode |
+| `niri.kdl` | binds Mod+Ctrl+Space |
+
+## Install
+
+```sh
+../install
+```
+
+Then add to the end of the niri config:
+
+```kdl
+include "/home/ramb/src/scripts/launcher/niri.kdl"
+```

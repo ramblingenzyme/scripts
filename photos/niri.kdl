@@ -1,0 +1,6 @@
+// Included from the main niri config.
+
+// udiskie mounts cards and runs photo-card on each mount (see ~/.config/udiskie/config.yml).
+spawn-at-startup "udiskie"
+// Backs up darktable's databases and sidecars every 15 min; photo-month skips what hasn't changed.
+spawn-sh-at-startup "while :; do photo-month backup; sleep 900; done"

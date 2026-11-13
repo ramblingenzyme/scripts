@@ -27,7 +27,9 @@ decks loop a on
 setsid -f decks listen </dev/null >/dev/null 2>&1
 MPV_ID=$(decks window a)
 
-launch OBS_ID obs
+# Its own session, so OBS outlives the terminal this ran in (the launcher's closes when stream exits).
+# setsid execs in place here, so launch still gets OBS's own PID.
+launch OBS_ID setsid obs
 # These don't stick around and return a PID, look into if there's another way to detect the new window
 # Possibly find the array of firefox window IDs before launching and find the new one
 firefox --new-window "https://dashboard.kick.com/stream"

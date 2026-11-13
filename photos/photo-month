@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
 # Moves months of photos between the NAS and a local working folder for darktable, and sends
 # darktable's work back.
-#   photo-month get YYYY-MM     copy the month's RAWs and JPEGs from the NAS into one local folder
-#   photo-month clear YYYY-MM   delete the local copy, once every file in it is confirmed on the NAS
+#   photo-month get YYYY-MM     copy the month's RAWs, JPEGs and backed-up sidecars into one folder
+#   photo-month clear YYYY-MM   delete the local photos, once each is confirmed on the NAS; sidecars stay
 #   photo-month push            send darktable's exports to the NAS, replacing re-exported ones
-#   photo-month backup          copy darktable's databases to the NAS, if they changed
+#   photo-month backup          copy darktable's databases and sidecars to the NAS, if they changed
+#   photo-month months          list the months on the NAS, newest first, marked fetched, fetching
+#                               or clearing
+# Each reports by notification as well, so it can be left running in the background; backup, which
+# runs on a timer, only speaks up when it sent something or failed.
 #
-# Edits live only in darktable's library.db (sidecars are off), keyed by path: a cleared month that's
-# fetched again lands in the same folder and picks its edits back up.
-set -euo pipefail
+# darktable keys edits by path in library.db, so a cleared month that's fetched again lands in the
+# same folder and picks its edits back up. Sidecars (written after the first edit) are the per-image
+# copy: they survive removing an image from darktable, which library.db's edits don't.
+set -Eeuo pipefail
 
 # The NAS address is private, so it lives in config, which git ignores; see config.example.
 source "$(dirname "$(realpath "$0")")/config" 2>/dev/null || true
@@ -21,9 +26,14 @@ EXPORTS=~/usr/pictures/exports
 DARKTABLE=~/.config/darktable
 # The last copies sent, kept so an unchanged database isn't sent again every run.
 SNAPSHOTS=${XDG_STATE_HOME:-~/.local/state}/photo-month
+# get and clear both rewrite $WORK, so one runs at a time. The lock file holds the one running
+# ("get 2026-07"), for the refusal message and for months.
+LOCK=${XDG_RUNTIME_DIR:-/tmp}/photo-month.lock
+
+command=${1:-}
 
 usage() {
-  echo "usage: photo-month get|clear YYYY-MM | push | backup" >&2
+  echo "usage: photo-month get|clear YYYY-MM | push | backup | months" >&2
   exit 2
 }
 
@@ -31,44 +41,74 @@ month_arg() {
   [[ ${1:-} =~ ^[0-9]{4}-(0[1-9]|1[0-2])$ ]] || usage
 }
 
+# Successes go out as low urgency, so the notification daemon can file them without a popup;
+# dms notify has no urgency flag. Failures (die) stay normal and pop up.
+notify() {
+  echo "$1${2:+: $2}"
+  notify-send -u low -a photos "$1" "${2:-}"
+}
+
+die() {
+  echo "photo-month $command: $1" >&2
+  dms notify "photo-month $command failed" "$1" --app photos
+  exit 1
+}
+# Anything that fails without its own message still gets a notification.
+trap 'die "line $LINENO: $BASH_COMMAND"' ERR
+
 get() {
   local month=$1
-  # The NAS keeps RAWs and JPEGs apart, and some months only have one.
-  local formats
-  formats=$(ssh "$NAS" "cd '$NAS_PHOTOS' && ls -d {raw,jpg}/$month 2>/dev/null" || true)
-  if [[ -z $formats ]]; then
-    echo "no photos for $month on the NAS" >&2
-    exit 1
-  fi
+  lock get "$month"
+  # The NAS keeps RAWs and JPEGs apart, and some months only have one, or no sidecars yet.
+  local found
+  found=$(ssh "$NAS" "cd '$NAS_PHOTOS' && ls -d {raw,jpg}/$month 2>/dev/null; cd && [ -d '$NAS_BACKUP/xmp/$month' ] && echo sidecars; true") ||
+    die "couldn't reach the NAS"
+  grep -q / <<<"$found" || die "no photos for $month on the NAS"
   mkdir -p "$WORK/$month"
-  local format
-  for format in $formats; do
-    # Together in one folder, so darktable groups each RAW with its JPEG on import.
-    rsync -rt --chmod=D755,F644 --exclude=@eaDir "$NAS:$NAS_PHOTOS/$format/" "$WORK/$month/"
+  local source
+  for source in $found; do
+    if [[ $source == sidecars ]]; then
+      # --update keeps a local sidecar that's newer, from edits not yet backed up.
+      rsync -rt --update "$NAS:$NAS_BACKUP/xmp/$month/" "$WORK/$month/" || die "copying $month's sidecars failed"
+    else
+      # Together in one folder, so darktable groups each RAW with its JPEG on import.
+      rsync -rt --chmod=D755,F644 --exclude=@eaDir "$NAS:$NAS_PHOTOS/$source/" "$WORK/$month/" ||
+        die "copying $source failed"
+    fi
   done
-  echo "$WORK/$month: $(find "$WORK/$month" -type f | wc -l) files; import the folder in darktable"
+  notify "fetched $month" "$(find "$WORK/$month" -type f | wc -l) files in $WORK/$month; import the folder in darktable"
 }
 
 clear_month() {
   local month=$1 dir=$WORK/$1
-  [[ -d $dir ]] || { echo "$dir isn't there" >&2; exit 1; }
-  # Every local file, by name and size, must be on the NAS: anything else is the only copy.
-  local missing
-  missing=$(comm -23 \
-    <(cd "$dir" && find . -type f -printf '%P\t%s\n' | sort) \
-    <(ssh "$NAS" "cd '$NAS_PHOTOS' && for f in raw jpg; do [ -d \$f/$month ] && (cd \$f/$month && find . -type f -not -path '*@eaDir*' -printf '%P\t%s\n'); done" | sort))
+  lock clear "$month"
+  [[ -d $dir ]] || die "$dir isn't there"
+  send_sidecars >/dev/null || die "couldn't back up $month's sidecars, so nothing was cleared"
+  # Every local photo, by name and size, must be on the NAS: anything else is the only copy.
+  local local_photos nas_photos missing
+  local_photos=$(cd "$dir" && find . -type f -not -name '*.xmp' -printf '%P\t%s\n' | sort)
+  nas_photos=$(ssh "$NAS" "cd '$NAS_PHOTOS' && for f in raw jpg; do [ -d \$f/$month ] && (cd \$f/$month && find . -type f -not -path '*@eaDir*' -printf '%P\t%s\n'); done; true" | sort) ||
+    die "couldn't reach the NAS, so nothing was cleared"
+  missing=$(comm -23 <(echo "$local_photos") <(echo "$nas_photos") | grep . || true)
   if [[ -n $missing ]]; then
-    echo "not clearing $dir; these aren't on the NAS, or differ from it:" >&2
+    echo "not on the NAS, or different there:" >&2
     cut -f1 <<<"$missing" >&2
-    exit 1
+    die "$(wc -l <<<"$missing") files in $month aren't on the NAS, so nothing was cleared"
   fi
-  rm -r "$dir"
-  echo "cleared $dir"
+  find "$dir" -type f -not -name '*.xmp' -delete
+  local kept
+  kept=$(find "$dir" -type f | wc -l)
+  rmdir --ignore-fail-on-non-empty "$dir"
+  notify "cleared $month" "$(grep -c . <<<"$local_photos" || true) photos deleted, $kept sidecars kept"
 }
 
 push() {
   # Re-exports replace the NAS copy; nothing is deleted there, so clearing local exports is safe.
-  rsync -rt --chmod=D755,F644 "$EXPORTS/" "$NAS:$NAS_PHOTOS/edits/"
+  [[ -d $EXPORTS ]] || die "nothing exported yet ($EXPORTS doesn't exist)"
+  local sent
+  sent=$(rsync -rt --chmod=D755,F644 --out-format=%n "$EXPORTS/" "$NAS:$NAS_PHOTOS/edits/") ||
+    die "sending exports failed"
+  notify "pushed exports" "$(grep -vc '/$' <<<"$sent" || true) new or re-exported files"
 }
 
 backup() {
@@ -78,25 +118,66 @@ backup() {
     [[ $DARKTABLE/$db.db -nt $SNAPSHOTS/$db.db ]] || continue
     # .backup takes a consistent copy even while darktable has the database open.
     sqlite3 "$DARKTABLE/$db.db" ".backup '$SNAPSHOTS/$db.db'" || fail "copying $db.db"
-    changed+=("$SNAPSHOTS/$db.db")
+    changed+=("$db.db")
   done
-  ((${#changed[@]})) || return 0
-  ssh "$NAS" "mkdir -p '$NAS_BACKUP'" || fail "reaching the NAS"
-  rsync -t "${changed[@]}" "$NAS:$NAS_BACKUP/" || fail "sending to the NAS"
+  if ((${#changed[@]})); then
+    ssh "$NAS" "mkdir -p '$NAS_BACKUP'" || fail "couldn't reach the NAS"
+    rsync -t "${changed[@]/#/$SNAPSHOTS/}" "$NAS:$NAS_BACKUP/" || fail "sending the databases failed"
+  fi
+  local sidecars
+  sidecars=$(send_sidecars) || fail "sending sidecars failed"
+  ((${#changed[@]} || sidecars)) || return 0
+  notify "backed up darktable" "${changed[*]:-no database changes}, $sidecars sidecars"
 }
 
-# backup runs on a timer, unwatched, so its failures go to a notification.
+# A failed backup must not leave its snapshots behind: they're newer than the databases now, so the
+# next run would think it had already sent them.
 fail() {
-  dms notify "photo-month backup failed" "$1" --app photos
-  # The snapshot is newer than the database now, so the next run would think it already sent it.
   rm -f "$SNAPSHOTS"/*.db
-  exit 1
+  die "$1"
 }
 
-case "${1:-}" in
+# Mirrors every sidecar under $WORK to $NAS_BACKUP/xmp/YYYY-MM, without deleting any there, and
+# prints how many it sent.
+send_sidecars() {
+  mkdir -p "$WORK"
+  local sent
+  ssh "$NAS" "mkdir -p '$NAS_BACKUP/xmp'" &&
+    sent=$(rsync -rt -m --include='*/' --include='*.xmp' --exclude='*' --out-format=%n "$WORK/" "$NAS:$NAS_BACKUP/xmp/") &&
+    { grep -vc '/$' <<<"$sent" || true; }
+}
+
+months() {
+  local running="" month
+  running=$(running)
+  ssh "$NAS" "ls '$NAS_PHOTOS/raw' '$NAS_PHOTOS/jpg'" | grep -xE '[0-9]{4}-[0-9]{2}' | sort -ru |
+    while read -r month; do
+      case $running in
+      "get $month") month+=" fetching" ;;
+      "clear $month") month+=" clearing" ;;
+      *) [[ -d $WORK/$month ]] && month+=" fetched" ;;
+      esac
+      echo "$month"
+    done
+}
+
+# Held on fd 9 until this process, and the rsyncs it starts, exit.
+lock() {
+  exec 9<>"$LOCK"
+  flock -n 9 || die "busy: photo-month $(running) is running"
+  echo "$*" >"$LOCK"
+}
+
+# What holds the lock, or nothing; the file outlives the lock, so its contents alone prove nothing.
+running() {
+  flock -n "$LOCK" true 2>/dev/null || cat "$LOCK"
+}
+
+case "$command" in
 get) month_arg "${2:-}" && get "$2" ;;
 clear) month_arg "${2:-}" && clear_month "$2" ;;
 push) push ;;
 backup) backup ;;
+months) months ;;
 *) usage ;;
 esac

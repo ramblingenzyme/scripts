@@ -8,7 +8,8 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 | `plumbing/` | plan9port plumber setup: rules, niri binds, and the `plumb-selection` daemon |
 | `tablet-mode/` | ThinkPad X13 tablet-mode daemon and its DMS plugin |
 | `homelab/` | clients for homelab services: `magnet` (transmission), `paperless` (paperless-ngx), `adguard` (pause blocking) |
-| `photos/` | `photo-card`, udiskie's event hook: hands camera cards (anything with a `DCIM` folder) to `photo-import` as they mount, which copies new photos to the NAS by month through photofs, then ejects the card (log: `~/.local/state/photo-import.log`); `photo-month`, darktable's working copies: fetches a month from the NAS, clears it once it's safe there, pushes exports, and backs up darktable's databases. Needs udiskie running with the dotfiles' `udiskie` config, `photofs` and plan9port's `9pfuse`, and darktable set to never write sidecars |
+| `photos/` | camera cards imported to the NAS on insert (`photo-import`), and darktable's month-at-a-time working copies (`photo-month`) |
+| `launcher/` | `actions`, a rofi menu (Mod+Ctrl+Space) of the hand-run actions above |
 
 `internal/` holds Go packages shared between features: `instance` keeps a daemon to one running copy through a locked PID file in `$XDG_RUNTIME_DIR`, which `<name> send`-style commands and `pkill --logpidfile --pidfile` can signal safely.
 

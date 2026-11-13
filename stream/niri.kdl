@@ -1,0 +1,9 @@
+// Included from the main niri config.
+
+window-rule {
+    // The terminal the launcher opens to pick a stream's videos (launcher/actions).
+    match app-id="^stream-picker$"
+    open-floating true
+    default-column-width { proportion 0.6; }
+    default-window-height { proportion 0.7; }
+}

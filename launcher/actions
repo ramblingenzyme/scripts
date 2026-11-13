@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+# A rofi menu of the hand-run actions in this repo, in rofi's script mode (bound in niri.kdl):
+#   rofi -show actions -modi actions:actions
+# rofi runs this with no argument for the menu, then again for each pick, with the pick's command in
+# ROFI_INFO. Printing a new list keeps rofi open as a submenu; printing nothing closes it.
+#   actions --report COMMAND...   run COMMAND and show its output as a notification
+set -euo pipefail
+
+# Each menu prints its entries: a label, then what picking it does. "menu" opens another menu, "run"
+# detaches a command that reports for itself, "report" one that only prints, and "months" lists months
+# to act on.
+menu_top() {
+  header actions
+  entry adguard menu adguard
+  entry photos menu photos
+  entry stream menu stream
+}
+
+menu_adguard() {
+  header adguard top
+  entry "pause 10 min" report adguard pause 10
+  entry "pause 1 hour" report adguard pause 60
+  entry resume report adguard resume
+  entry status report adguard status
+}
+
+menu_photos() {
+  header photos top
+  entry "get month…" months get
+  entry "clear month…" months clear
+  entry "push exports" run photo-month push
+  entry "back up now" run photo-month backup
+}
+
+menu_stream() {
+  header stream top
+  # stream asks for videos in yazi and $EDITOR, so it gets a terminal, floated by stream/niri.kdl.
+  entry start run alacritty --class stream-picker --working-directory "$HOME/usr/videos" -e stream
+}
+
+# The prompt, and an entry back to the parent menu: Escape closes rofi rather than going back.
+header() {
+  printf '\0prompt\x1f%s\n\0no-custom\x1ftrue\n' "$1"
+  [[ -z ${2:-} ]] || entry "‹ back" menu "$2"
+}
+
+entry() {
+  local label=$1
+  shift
+  printf '%s\0info\x1f%s\n' "$label" "$*"
+}
+
+# Fetched months are the ones clear can act on; get works on any, so it lists them all.
+months() {
+  local action=$1 listing month state
+  header "$action" photos
+  if ! listing=$(photo-month months 2>/dev/null); then
+    printf '\0message\x1fcouldn'\''t reach the NAS\n'
+    return
+  fi
+  [[ $action == clear ]] && listing=$(sed -n 's/ fetched$//p' <<<"$listing")
+  if [[ -z $listing ]]; then
+    printf '\0message\x1fno months fetched\n'
+    return
+  fi
+  while read -r month state; do
+    entry "$month${state:+ · $state}" run photo-month "$action" "$month"
+  done <<<"$listing"
+}
+
+# rofi waits for this script's output to close, so anything long-running must let go of it.
+detach() {
+  setsid -f "$@" </dev/null >/dev/null 2>&1
+}
+
+if [[ ${1:-} == --report ]]; then
+  shift
+  if output=$("$@" 2>&1); then
+    dms notify "$*" "$output" --app actions
+  else
+    dms notify "$* failed" "$output" --app actions
+  fi
+  exit
+fi
+
+case ${ROFI_RETV:-0} in
+0) menu_top ;;
+1)
+  read -ra pick <<<"${ROFI_INFO:-}"
+  case ${pick[0]:-} in
+  run) detach "${pick[@]:1}" ;;
+  report) detach "$0" --report "${pick[@]:1}" ;;
+  menu) "menu_${pick[1]}" ;;
+  months) months "${pick[1]}" ;;
+  esac
+  ;;
+esac
