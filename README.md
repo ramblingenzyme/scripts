@@ -56,6 +56,6 @@ The Secret Service is KWallet's `ksecretd`, which needs the D-Bus activation fil
 go test ./...
 ```
 
-`stream/decks` has end-to-end tests that drive real mpv decks headlessly against fake niri, dms, notify-send and rofi and a scratch plumber, so they need mpv, ffmpeg and plan9port and take about 30 s; `-short` skips them.
+`stream/decks` has end-to-end tests that drive real mpv decks headlessly against fake niri, wl-paste, notify-send and rofi and a scratch plumber, so they need mpv, ffmpeg and plan9port and take about 30 s; `-short` skips them.
 
 Languages: bash and Go, with one root `go.mod` for all Go programs.

@@ -6,7 +6,7 @@ package main
 // it and its exit codes are tested too. The tests watch the decks through mpv's IPC with decks'
 // own client (mpv.go), but never call decks' commands directly.
 //
-// Safe to run while live: decks get their own runtime dir and plumber namespace, and niri, dms, notify-send, rofi
+// Safe to run while live: decks get their own runtime dir and plumber namespace, and niri, wl-paste, notify-send, rofi
 // and mpv are fakes on PATH (the mpv fake runs the real one without video or audio output), so the
 // real cast, clipboard and plumber are never touched. Needs mpv, ffmpeg and plan9port; skipped
 // with -short.
@@ -52,7 +52,12 @@ case "$*" in
   echo ']' ;;
 esac
 `
-const fakeDMS = "#!/bin/sh\nprintf \"%s\" \"$CLIPBOARD\"\n"
+
+// Like wl-paste, it fails when there's nothing to paste.
+const fakeWlPaste = `#!/bin/sh
+[ -n "$CLIPBOARD" ] || { echo "Nothing is copied" >&2; exit 1; }
+printf "%s" "$CLIPBOARD"
+`
 const fakeMPV = "#!/bin/sh\nexec %s --vo=null --ao=null \"$@\"\n"
 
 // The rofi fake logs the labels it was shown and answers with the next line of $ROFI_PICKS; an empty
@@ -117,7 +122,9 @@ func TestLoadAndQueue(t *testing.T) {
 	assert(t, len(names(t, "a")) == 3, "a bad path aborts before anything is queued")
 
 	t.Setenv("CLIPBOARD", "  \n")
-	assertEqual(t, failDecks(t, "load", "a"), "clipboard is empty")
+	assertEqual(t, failDecks(t, "load", "a"), "no text on the clipboard")
+	t.Setenv("CLIPBOARD", "")
+	assertEqual(t, failDecks(t, "load", "a"), "no text on the clipboard") // wl-paste's own exit 1
 }
 
 func TestQueueLaunchesDeck(t *testing.T) {
@@ -441,7 +448,7 @@ func setup(scratch string) error {
 		}
 	}
 	for name, body := range map[string]string{
-		"niri": fakeNiri, "dms": fakeDMS, "notify-send": "#!/bin/sh\n", "mpv": fmt.Sprintf(fakeMPV, realMPV), "rofi": fakeRofi,
+		"niri": fakeNiri, "wl-paste": fakeWlPaste, "notify-send": "#!/bin/sh\n", "mpv": fmt.Sprintf(fakeMPV, realMPV), "rofi": fakeRofi,
 	} {
 		if err := os.WriteFile(filepath.Join(fakes, name), []byte(body), 0o755); err != nil {
 			return err

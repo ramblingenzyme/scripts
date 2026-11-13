@@ -208,9 +208,14 @@ func toMPVTarget(video string) (string, error) {
 }
 
 func clipboardLines() ([]string, error) {
-	text, err := exec.Command("dms", "clipboard", "paste").Output()
+	text, err := exec.Command("wl-paste", "--type", "text").Output()
+	// wl-paste exits 1 when the clipboard is empty or holds no text, as for a copied image.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return nil, errNoClipboardText
+	}
 	if err != nil {
-		return nil, fmt.Errorf("dms clipboard paste: %w", err)
+		return nil, fmt.Errorf("wl-paste: %w", err)
 	}
 	var lines []string
 	for _, line := range strings.Split(string(text), "\n") {
@@ -219,10 +224,12 @@ func clipboardLines() ([]string, error) {
 		}
 	}
 	if len(lines) == 0 {
-		return nil, errors.New("clipboard is empty")
+		return nil, errNoClipboardText
 	}
 	return lines, nil
 }
+
+var errNoClipboardText = errors.New("no text on the clipboard")
 
 func launch(ctx context.Context, deck string) error {
 	mpv := exec.Command(mpvCommand[0], append(mpvCommand[1:],
