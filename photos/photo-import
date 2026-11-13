@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# Copies a camera card's new photos to the NAS, sorted by month, then ejects the card.
+#   photo-import MOUNT_PATH
+# photofs serves the card as raw/YYYY-MM, jpg/YYYY-MM and undated/, the NAS's own layout, so one
+# rsync of its tree files everything. photo-card runs this when a card mounts, unwatched, so it
+# reports by notification and logs everything, photofs and rsync included, to $LOG.
+set -euo pipefail
+
+card=${1:?usage: photo-import MOUNT_PATH}
+source "$(dirname "$(realpath "$0")")/config" 2>/dev/null || true
+: "${NAS:?set NAS in photos/config}" "${NAS_PHOTOS:?set NAS_PHOTOS in photos/config}"
+
+LOG=${XDG_STATE_HOME:-~/.local/state}/photo-import.log
+mkdir -p "$(dirname "$LOG")"
+exec >>"$LOG" 2>&1
+echo "--- $(date -Is) $card"
+
+notify() { dms notify "$1" "${2:-}" --app photos; }
+fail() {
+  echo "failed: $1"
+  notify "photo import failed" "$1; card left mounted. Log: $LOG"
+  exit 1
+}
+# Anything that fails without its own message still gets a notification.
+trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
+
+# One import at a time, so a second card waits rather than fighting over the port.
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/photo-import.lock"
+flock 9
+# A card mounted twice queues two imports; by the time the second gets here, the first has
+# imported and unmounted it.
+if ! device=$(findmnt -no SOURCE --mountpoint "$card"); then
+  echo "no longer mounted; nothing to do"
+  exit 0
+fi
+notify "importing photos" "from $(basename "$card")"
+
+addr=localhost:8765
+tree=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/photo-import.XXXXXX")
+photofs --path "$card" --addr "$addr" &
+photofs=$!
+cleanup() {
+  fusermount -u "$tree" 2>/dev/null || true
+  kill "$photofs" 2>/dev/null || true
+  rmdir "$tree"
+}
+trap cleanup EXIT
+
+# photofs reads every file's EXIF before it listens, which takes a while on a full card.
+until 9p -a "$addr" ls / >/dev/null 2>&1; do
+  kill -0 "$photofs" 2>/dev/null || fail "photofs couldn't read the card"
+  sleep 0.5
+done
+9pfuse "$addr" "$tree" || fail "couldn't mount photofs"
+
+sync=(rsync -rt --chmod=D755,F644 "$tree/" "$NAS:$NAS_PHOTOS/")
+# Camera file numbers repeat, across bodies and after wrapping at 9999. A name already on the NAS
+# with a different size is a different photo, and --ignore-existing would quietly drop it.
+existing=$("${sync[@]}" -n --existing --size-only --out-format=%n) || fail "couldn't reach the NAS"
+clashes=$(grep -v '/$' <<<"$existing" || true)
+if [[ -n $clashes ]]; then
+  echo "name clashes:"$'\n'"$clashes"
+  fail "$(wc -l <<<"$clashes") photos share a name with different ones on the NAS"
+fi
+new=$("${sync[@]}" -n --ignore-existing --out-format=%n) || fail "couldn't reach the NAS"
+new=$(grep -vc '/$' <<<"$new" || true)
+"${sync[@]}" --ignore-existing || fail "rsync to the NAS failed"
+echo "imported $new"
+
+cleanup
+trap - EXIT
+if ! udisksctl unmount -b "$device"; then
+  notify "imported $new photos" "couldn't unmount the card; unmount it before removing"
+  exit
+fi
+# Unmounted is already safe to pull; power-off just stops the reader, and fails on some.
+udisksctl power-off -b "$device" || true
+notify "imported $new photos" "card unmounted, safe to remove"

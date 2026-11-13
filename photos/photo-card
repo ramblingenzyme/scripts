@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# udiskie's event hook (~/.config/udiskie/config.yml): spots camera cards as they mount.
+#   photo-card event mount_path
+# Cameras all write a DCIM folder (the DCF standard), so that's the whole test.
+set -euo pipefail
+
+[[ ${1:-} == device_mounted && -d ${2:-}/DCIM ]] || exit 0
+exec photo-import "$2"

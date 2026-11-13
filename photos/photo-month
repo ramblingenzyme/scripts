@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Moves months of photos between the NAS and a local working folder for darktable, and sends
+# darktable's work back.
+#   photo-month get YYYY-MM     copy the month's RAWs and JPEGs from the NAS into one local folder
+#   photo-month clear YYYY-MM   delete the local copy, once every file in it is confirmed on the NAS
+#   photo-month push            send darktable's exports to the NAS, replacing re-exported ones
+#   photo-month backup          copy darktable's databases to the NAS, if they changed
+#
+# Edits live only in darktable's library.db (sidecars are off), keyed by path: a cleared month that's
+# fetched again lands in the same folder and picks its edits back up.
+set -euo pipefail
+
+# The NAS address is private, so it lives in config, which git ignores; see config.example.
+source "$(dirname "$(realpath "$0")")/config" 2>/dev/null || true
+: "${NAS:?set NAS in photos/config}" "${NAS_PHOTOS:?set NAS_PHOTOS in photos/config}"
+: "${NAS_BACKUP:?set NAS_BACKUP in photos/config}"
+
+WORK=~/usr/pictures/darktable
+# darktable's export path is set to $(HOME)/usr/pictures/exports/$(EXIF.YEAR)-$(EXIF.MONTH)/...
+EXPORTS=~/usr/pictures/exports
+DARKTABLE=~/.config/darktable
+# The last copies sent, kept so an unchanged database isn't sent again every run.
+SNAPSHOTS=${XDG_STATE_HOME:-~/.local/state}/photo-month
+
+usage() {
+  echo "usage: photo-month get|clear YYYY-MM | push | backup" >&2
+  exit 2
+}
+
+month_arg() {
+  [[ ${1:-} =~ ^[0-9]{4}-(0[1-9]|1[0-2])$ ]] || usage
+}
+
+get() {
+  local month=$1
+  # The NAS keeps RAWs and JPEGs apart, and some months only have one.
+  local formats
+  formats=$(ssh "$NAS" "cd '$NAS_PHOTOS' && ls -d {raw,jpg}/$month 2>/dev/null" || true)
+  if [[ -z $formats ]]; then
+    echo "no photos for $month on the NAS" >&2
+    exit 1
+  fi
+  mkdir -p "$WORK/$month"
+  local format
+  for format in $formats; do
+    # Together in one folder, so darktable groups each RAW with its JPEG on import.
+    rsync -rt --chmod=D755,F644 --exclude=@eaDir "$NAS:$NAS_PHOTOS/$format/" "$WORK/$month/"
+  done
+  echo "$WORK/$month: $(find "$WORK/$month" -type f | wc -l) files; import the folder in darktable"
+}
+
+clear_month() {
+  local month=$1 dir=$WORK/$1
+  [[ -d $dir ]] || { echo "$dir isn't there" >&2; exit 1; }
+  # Every local file, by name and size, must be on the NAS: anything else is the only copy.
+  local missing
+  missing=$(comm -23 \
+    <(cd "$dir" && find . -type f -printf '%P\t%s\n' | sort) \
+    <(ssh "$NAS" "cd '$NAS_PHOTOS' && for f in raw jpg; do [ -d \$f/$month ] && (cd \$f/$month && find . -type f -not -path '*@eaDir*' -printf '%P\t%s\n'); done" | sort))
+  if [[ -n $missing ]]; then
+    echo "not clearing $dir; these aren't on the NAS, or differ from it:" >&2
+    cut -f1 <<<"$missing" >&2
+    exit 1
+  fi
+  rm -r "$dir"
+  echo "cleared $dir"
+}
+
+push() {
+  # Re-exports replace the NAS copy; nothing is deleted there, so clearing local exports is safe.
+  rsync -rt --chmod=D755,F644 "$EXPORTS/" "$NAS:$NAS_PHOTOS/edits/"
+}
+
+backup() {
+  mkdir -p "$SNAPSHOTS"
+  local db changed=()
+  for db in library data; do
+    [[ $DARKTABLE/$db.db -nt $SNAPSHOTS/$db.db ]] || continue
+    # .backup takes a consistent copy even while darktable has the database open.
+    sqlite3 "$DARKTABLE/$db.db" ".backup '$SNAPSHOTS/$db.db'" || fail "copying $db.db"
+    changed+=("$SNAPSHOTS/$db.db")
+  done
+  ((${#changed[@]})) || return 0
+  ssh "$NAS" "mkdir -p '$NAS_BACKUP'" || fail "reaching the NAS"
+  rsync -t "${changed[@]}" "$NAS:$NAS_BACKUP/" || fail "sending to the NAS"
+}
+
+# backup runs on a timer, unwatched, so its failures go to a notification.
+fail() {
+  dms notify "photo-month backup failed" "$1" --app photos
+  # The snapshot is newer than the database now, so the next run would think it already sent it.
+  rm -f "$SNAPSHOTS"/*.db
+  exit 1
+}
+
+case "${1:-}" in
+get) month_arg "${2:-}" && get "$2" ;;
+clear) month_arg "${2:-}" && clear_month "$2" ;;
+push) push ;;
+backup) backup ;;
+*) usage ;;
+esac

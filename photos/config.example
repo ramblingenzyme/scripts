@@ -1,0 +1,6 @@
+# Where photo-month finds the NAS. Copy to config (gitignored) and fill in.
+NAS=user@nas.local
+# Originals as raw/YYYY-MM and jpg/YYYY-MM; darktable exports go to edits/ beside them.
+NAS_PHOTOS=/volume1/photos
+# darktable's databases; relative paths are from the NAS user's home.
+NAS_BACKUP=Backup/darktable
