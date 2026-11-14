@@ -1,5 +1,6 @@
 // Included from the main niri config.
 
 binds {
-    Mod+Ctrl+Space hotkey-overlay-title="Actions" { spawn "rofi" "-show" "actions" "-modi" "actions:actions"; }
+    // Escape goes up a submenu instead of quitting (see actions); Ctrl+G quits.
+    Mod+Ctrl+Space hotkey-overlay-title="Actions" { spawn "rofi" "-show" "actions" "-modi" "actions:actions" "-kb-cancel" "Control+g,Control+bracketleft" "-kb-custom-1" "Escape"; }
 }

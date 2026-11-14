@@ -2,7 +2,9 @@
 # A rofi menu of the hand-run actions in this repo, in rofi's script mode (bound in niri.kdl):
 #   rofi -show actions -modi actions:actions
 # rofi runs this with no argument for the menu, then again for each pick, with the pick's command in
-# ROFI_INFO. Printing a new list keeps rofi open as a submenu; printing nothing closes it.
+# ROFI_INFO. Printing a new list keeps rofi open as a submenu; printing nothing closes it. niri.kdl
+# rebinds Escape to rofi's custom key 1, which runs this with ROFI_RETV=10 and the menu's parent in
+# ROFI_DATA, so Escape goes up a level; Ctrl+G still quits from anywhere.
 #   actions --report COMMAND...   run COMMAND and show its output as a notification
 set -euo pipefail
 
@@ -10,7 +12,7 @@ set -euo pipefail
 # detaches a command that reports for itself, "report" one that only prints, and "months" lists months
 # to act on.
 menu_top() {
-  header actions
+  header actions exit
   entry adguard menu adguard
   entry photos menu photos
   entry stream menu stream
@@ -38,10 +40,10 @@ menu_stream() {
   entry start run alacritty --class stream-picker --working-directory "$HOME/usr/videos" -e stream
 }
 
-# The prompt, and an entry back to the parent menu: Escape closes rofi rather than going back.
+# The prompt, and the menu Escape goes back to ("exit" at the top). use-hot-keys is what makes rofi
+# hand custom keys, Escape included, to the script.
 header() {
-  printf '\0prompt\x1f%s\n\0no-custom\x1ftrue\n' "$1"
-  [[ -z ${2:-} ]] || entry "‹ back" menu "$2"
+  printf '\0prompt\x1f%s\n\0no-custom\x1ftrue\n\0use-hot-keys\x1ftrue\n\0data\x1f%s\n' "$1" "$2"
 }
 
 entry() {
@@ -94,4 +96,5 @@ case ${ROFI_RETV:-0} in
   months) months "${pick[1]}" ;;
   esac
   ;;
+10) [[ ${ROFI_DATA:-exit} == exit ]] || "menu_$ROFI_DATA" ;;
 esac
