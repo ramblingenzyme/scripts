@@ -3,23 +3,26 @@
 #   rofi -show actions -modi actions:actions
 # rofi runs this with no argument for the menu, then again for each pick, with the pick's command in
 # ROFI_INFO. Printing a new list keeps rofi open as a submenu; printing nothing closes it. niri.kdl
-# rebinds Escape to rofi's custom key 1, which runs this with ROFI_RETV=10 and the menu's parent in
-# ROFI_DATA, so Escape goes up a level; Ctrl+G still quits from anywhere.
+# rebinds Escape to rofi's custom key 1, which runs this with ROFI_RETV=10 and the pick that opens the
+# menu's parent in ROFI_DATA, so Escape goes up a level; Ctrl+G still quits from anywhere.
 #   actions --report COMMAND...   run COMMAND and show its output as a notification
 set -euo pipefail
 
-# Each menu prints its entries: a label, then what picking it does. "menu" opens another menu, "run"
-# detaches a command that reports for itself, "report" one that only prints, "months" lists months
-# to act on, and "stream" opens the stream picker on the configured directories.
+# Each menu prints its entries: a label, then what picking it does. "menu NAME [ARGS]" opens another
+# menu, "run" detaches a command that reports for itself, "report" one that only prints, and "stream"
+# opens the stream picker on the configured directories.
 menu_top() {
   header actions exit
   entry adguard menu adguard
+  # Only while streaming: start_stream opens the decks.
+  if decks_open; then entry decks menu decks; fi
   entry photos menu photos
-  entry stream menu stream
+  # stream asks for videos in yazi and $EDITOR, so it gets a terminal, floated by stream/niri.kdl.
+  entry stream stream
 }
 
 menu_adguard() {
-  header adguard top
+  header adguard "menu top"
   entry "pause 10 min" report adguard pause 10
   entry "pause 1 hour" report adguard pause 60
   entry resume report adguard resume
@@ -27,20 +30,58 @@ menu_adguard() {
 }
 
 menu_photos() {
-  header photos top
-  entry "get month…" months get
-  entry "clear month…" months clear
+  header photos "menu top"
+  entry "get month…" menu months get
+  entry "clear month…" menu months clear
   entry "push exports" run photo-month push
   entry "back up now" run photo-month backup
 }
 
-menu_stream() {
-  header stream top
-  # stream asks for videos in yazi and $EDITOR, so it gets a terminal, floated by stream/niri.kdl.
-  entry start stream
+menu_decks() {
+  header decks "menu top"
+  entry swap report decks swap
+  entry "swap after this video" report decks swap-after
+  entry status report decks status
+  # Both, even with only one running: loading a stopped deck is what starts it.
+  entry "deck a…" menu deck a
+  entry "deck b…" menu deck b
 }
 
-# The prompt, and the menu Escape goes back to ("exit" at the top). use-hot-keys is what makes rofi
+# load and queue read the clipboard, one video per line.
+menu_deck() {
+  local deck=$1
+  header "deck $deck" "menu decks"
+  entry "go live" report decks live "$deck"
+  entry "load clipboard" report decks load "$deck"
+  entry "queue clipboard" report decks queue "$deck"
+  entry next report decks next "$deck"
+  entry previous report decks prev "$deck"
+  entry "jump to…" menu playlist jump "$deck"
+  entry "remove…" menu playlist remove "$deck"
+  entry "clear queue" report decks clear "$deck"
+  entry "loop on" report decks loop "$deck" on
+  entry "loop off" report decks loop "$deck" off
+}
+
+# The deck's playlist from decks status, whose entries are indented under each deck's line as
+# "> 1. title", with > on the one playing.
+menu_playlist() {
+  local action=$1 deck=$2 listing line current
+  header "$action" "menu deck $deck"
+  listing=$(decks status 2>/dev/null | awk -v deck="$deck" '/^[^ ]/ { mine = $1 == deck; next } mine') || true
+  if [[ -z $listing ]]; then
+    printf '\0message\x1fdeck %s has nothing queued\n' "$deck"
+    return
+  fi
+  while read -r line; do
+    current=
+    [[ $line == '>'* ]] && current=" · playing"
+    line=${line#> }
+    entry "$line$current" report decks "$action" "$deck" "${line%%.*}"
+  done <<<"$listing"
+}
+
+# The prompt, and the pick Escape replays to go back ("exit" at the top). use-hot-keys is what makes rofi
 # hand custom keys, Escape included, to the script.
 header() {
   printf '\0prompt\x1f%s\n\0no-custom\x1ftrue\n\0use-hot-keys\x1ftrue\n\0data\x1f%s\n' "$1" "$2"
@@ -60,9 +101,9 @@ stream_picker() {
 }
 
 # Fetched months are the ones clear can act on; get works on any, so it lists them all.
-months() {
+menu_months() {
   local action=$1 listing month state
-  header "$action" photos
+  header "$action" "menu photos"
   if ! listing=$(photo-month months 2>/dev/null); then
     printf '\0message\x1fcouldn'\''t reach the NAS\n'
     return
@@ -77,6 +118,24 @@ months() {
   done <<<"$listing"
 }
 
+# Asks the decks themselves, since a crashed deck leaves its socket behind.
+decks_open() {
+  local status
+  status=$(decks status 2>/dev/null) || return 1
+  grep -qv 'not running$' <<<"$status"
+}
+
+choose() {
+  local pick
+  read -ra pick <<<"$1"
+  case ${pick[0]:-} in
+  run) detach "${pick[@]:1}" ;;
+  report) detach "$0" --report "${pick[@]:1}" ;;
+  menu) "menu_${pick[1]}" "${pick[@]:2}" ;;
+  stream) stream_picker ;;
+  esac
+}
+
 # rofi waits for this script's output to close, so anything long-running must let go of it.
 detach() {
   setsid -f "$@" </dev/null >/dev/null 2>&1
@@ -85,7 +144,8 @@ detach() {
 if [[ ${1:-} == --report ]]; then
   shift
   if output=$("$@" 2>&1); then
-    notify-send -a actions "$*" "$output"
+    # Commands that succeed silently, like a deck swap, get no notification.
+    [[ -z $output ]] || notify-send -a actions "$*" "$output"
   else
     notify-send -a actions "$* failed" "$output"
   fi
@@ -94,15 +154,6 @@ fi
 
 case ${ROFI_RETV:-0} in
 0) menu_top ;;
-1)
-  read -ra pick <<<"${ROFI_INFO:-}"
-  case ${pick[0]:-} in
-  run) detach "${pick[@]:1}" ;;
-  report) detach "$0" --report "${pick[@]:1}" ;;
-  menu) "menu_${pick[1]}" ;;
-  months) months "${pick[1]}" ;;
-  stream) stream_picker ;;
-  esac
-  ;;
-10) [[ ${ROFI_DATA:-exit} == exit ]] || "menu_$ROFI_DATA" ;;
+1) choose "${ROFI_INFO:-}" ;;
+10) [[ ${ROFI_DATA:-exit} == exit ]] || choose "$ROFI_DATA" ;;
 esac
