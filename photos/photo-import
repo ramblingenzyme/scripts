@@ -63,7 +63,7 @@ if [[ -n $clashes ]]; then
   fail "$(wc -l <<<"$clashes") photos share a name with different ones on the NAS"
 fi
 new=$("${sync[@]}" -n --ignore-existing --out-format=%n) || fail "couldn't reach the NAS"
-new=$(grep -vc '/$' <<<"$new" || true)
+new=$(grep -c '[^/]$' <<<"$new" || true)
 "${sync[@]}" --ignore-existing || fail "rsync to the NAS failed"
 echo "imported $new"
 

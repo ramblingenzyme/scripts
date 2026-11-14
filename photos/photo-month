@@ -108,7 +108,7 @@ push() {
   local sent
   sent=$(rsync -rt --chmod=D755,F644 --out-format=%n "$EXPORTS/" "$NAS:$NAS_PHOTOS/edits/") ||
     die "sending exports failed"
-  notify "pushed exports" "$(grep -vc '/$' <<<"$sent" || true) new or re-exported files"
+  notify "pushed exports" "$(grep -c '[^/]$' <<<"$sent" || true) new or re-exported files"
 }
 
 backup() {
@@ -144,7 +144,7 @@ send_sidecars() {
   local sent
   ssh "$NAS" "mkdir -p '$NAS_BACKUP/xmp'" &&
     sent=$(rsync -rt -m --include='*/' --include='*.xmp' --exclude='*' --out-format=%n "$WORK/" "$NAS:$NAS_BACKUP/xmp/") &&
-    { grep -vc '/$' <<<"$sent" || true; }
+    { grep -c '[^/]$' <<<"$sent" || true; }
 }
 
 months() {
