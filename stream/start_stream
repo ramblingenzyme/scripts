@@ -16,8 +16,29 @@ launch() {
   printf -v "$1" '%s' "$WID"
 }
 
+# qutebrowser hands a launch to its running instance and exits, so its window can't be found by PID.
+qutebrowser_windows() {
+  niri msg -j windows | jq -c '[.[] | select(.app_id == "org.qutebrowser.qutebrowser") | .id]'
+}
+
+# niri's dynamic workspaces always keep an empty one last on each output; filling it adds another.
+# Asked afresh before each move, since niri renumbers when a workspace empties.
+empty_workspace() {
+  niri msg -j workspaces | jq --arg output "$OUTPUT" '[.[] | select(.output == $output) | .idx] | max'
+}
+
+workspace_of() {
+  local id
+  id=$(niri msg -j windows | jq ".[] | select(.id == $1) | .workspace_id")
+  niri msg -j workspaces | jq ".[] | select(.id == $id) | .idx"
+}
+
+move() {
+  niri msg action move-window-to-workspace "$2" --window-id "$1" --focus false
+}
+
 TMPFILE=$1
-ACTIVE_WORKSPACE=$2
+OUTPUT=$(niri msg -j workspaces | jq -r '.[] | select(.is_focused) | .output')
 
 mapfile -t VIDEOS < "$TMPFILE"
 decks load a "${VIDEOS[@]}"
@@ -27,18 +48,27 @@ decks loop a on
 setsid -f decks listen </dev/null >/dev/null 2>&1
 MPV_ID=$(decks window a)
 
-# Its own session, so OBS outlives the terminal this ran in (the launcher's closes when stream exits).
-# setsid execs in place here, so launch still gets OBS's own PID.
+# Their own sessions, so OBS and the browser outlive the terminal this ran in (the launcher's
+# closes when stream exits).
+# setsid execs in place under launch, so it still gets OBS's own PID.
 launch OBS_ID setsid obs
-# These don't stick around and return a PID, look into if there's another way to detect the new window
-# Possibly find the array of firefox window IDs before launching and find the new one
-firefox --new-window "https://dashboard.kick.com/stream"
-firefox --new-tab "https://kick.com/popout/ramblingenzyme/chat"
+before=$(qutebrowser_windows)
+setsid -f qutebrowser --target window "https://dashboard.kick.com/stream" "https://kick.com/popout/ramblingenzyme/chat"
+until BROWSER_ID=$(qutebrowser_windows | jq -e --argjson before "$before" '(. - $before)[0]'); do
+  sleep 0.2
+done
 
-# Make sure all windows are on the same workspace
-niri msg action move-window-to-workspace $ACTIVE_WORKSPACE --window-id "$OBS_ID"
-# niri msg action move-window-to-workspace $ACTIVE_WORKSPACE --id "$CHAT_ID"
-niri msg action move-window-to-workspace $ACTIVE_WORKSPACE --window-id "$MPV_ID"
+# OBS and the browser share a fresh workspace, and the deck gets the next, so streaming needs no
+# tidying of whatever was open before.
+move "$OBS_ID" "$(empty_workspace)"
+move "$BROWSER_ID" "$(workspace_of "$OBS_ID")"
+move "$MPV_ID" "$(empty_workspace)"
+# OBS on the left with the browser beside it; niri sizes percentages around the gaps, so they fill
+# the screen exactly. Column moves only act on the focused column.
+niri msg action set-window-width --id "$OBS_ID" 75%
+niri msg action set-window-width --id "$BROWSER_ID" 25%
+niri msg action focus-window --id "$OBS_ID"
+niri msg action move-column-to-first
 
 # niri only accepts a dynamic cast target once something captures it, so wait for OBS's capture
 until niri msg -j casts | jq -e 'any(.is_dynamic_target)' > /dev/null; do

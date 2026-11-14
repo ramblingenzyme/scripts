@@ -2,8 +2,6 @@
 set -e
 # stream.sh
 
-ACTIVE_WORKSPACE=$(niri msg -j workspaces | jq '.[] | select(.is_focused == true) | .idx')
-
 DIRS=("$@")
 [[ ${#DIRS[@]} -eq 0 ]] && DIRS=(".")
 
@@ -32,7 +30,7 @@ cp "$TMPFILE" "$SUBS_FILE"
 
 ${EDITOR:-nano} "$SUBS_FILE"
 
-# TODO: check if there are any lines left in the file & skip subtitle downloads if none
-xargs -d '\n' subliminal download -l en < "$SUBS_FILE" || { echo "subliminal failed, aborting."; exit 1; }
+# Blank lines would reach subliminal as empty paths; -r skips it when no lines are left.
+sed '/^[[:space:]]*$/d' "$SUBS_FILE" | xargs -r -d '\n' subliminal download -l en || { echo "subliminal failed, aborting."; exit 1; }
 
-start_stream $TMPFILE $ACTIVE_WORKSPACE
+start_stream "$TMPFILE"

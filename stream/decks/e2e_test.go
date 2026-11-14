@@ -40,13 +40,15 @@ case "$*" in
   else
     echo '[]'
   fi ;;
+*workspaces*)
+  echo '[{"id": 7, "idx": 3}]' ;;
 *windows*)
   printf '['
   sep=''
   for deck in a b; do
     pid=$(pgrep -n -f "$XDG_RUNTIME_DIR/mpv-deck-$deck.sock") || continue
     [ $deck = a ] && id=1 || id=2
-    printf '%s{"id": %s, "pid": %s}' "$sep" $id $pid
+    printf '%s{"id": %s, "pid": %s, "workspace_id": 7}' "$sep" $id $pid
     sep=,
   done
   echo ']' ;;
@@ -351,6 +353,15 @@ func TestWindowAndStatus(t *testing.T) {
 	status := lines(runDecks(t))
 	assert(t, strings.HasPrefix(status[0], "a LIVE"), status[0])
 	assertEqual(t, status[len(status)-1], "b      not running")
+}
+
+func TestSecondDeckJoinsFirstsWorkspace(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"))
+	assert(t, !strings.Contains(niriCalls(t), "move-window-to-workspace"), "a lone deck stays put")
+	runDecks(t, "load", "b", video("clip1.mp4"))
+	assert(t, strings.Contains(niriCalls(t), "move-window-to-workspace 3 --window-id 2 --focus false"),
+		"deck b moves to deck a's workspace")
 }
 
 func TestKillMidSwap(t *testing.T) {

@@ -249,6 +249,9 @@ func launch(ctx context.Context, deck string) error {
 				return err
 			}
 			if found {
+				if err := joinOtherDeck(deck, window); err != nil {
+					return err
+				}
 				// Both decks fill the screen, so swapping never changes the cast's frame size.
 				return niriAction("fullscreen-window", "--id", strconv.FormatInt(window, 10))
 			}
@@ -627,6 +630,68 @@ func windowID(deck string) (int64, bool, error) {
 		}
 	}
 	return 0, false, nil
+}
+
+// joinOtherDeck moves a newly launched deck's window to the other deck's workspace. A deck opens
+// wherever focus is, which once streaming is usually OBS's workspace, not the one start_stream gave
+// deck a.
+func joinOtherDeck(deck string, window int64) error {
+	other := otherDeck(deck)
+	if !isRunning(other) {
+		return nil
+	}
+	otherWindow, found, err := windowID(other)
+	if err != nil || !found {
+		return err
+	}
+	workspace, err := workspaceIndex(otherWindow)
+	if err != nil {
+		return err
+	}
+	return niriAction("move-window-to-workspace", strconv.Itoa(workspace),
+		"--window-id", strconv.FormatInt(window, 10), "--focus", "false")
+}
+
+// workspaceIndex is the index niri's actions take for the workspace holding window; windows only
+// report the workspace's id.
+func workspaceIndex(window int64) (int, error) {
+	out, err := niri("--json", "windows")
+	if err != nil {
+		return 0, err
+	}
+	var windows []struct {
+		ID          int64 `json:"id"`
+		WorkspaceID int64 `json:"workspace_id"`
+	}
+	if err := json.Unmarshal(out, &windows); err != nil {
+		return 0, err
+	}
+	workspaceID := int64(-1)
+	for _, w := range windows {
+		if w.ID == window {
+			workspaceID = w.WorkspaceID
+		}
+	}
+	if workspaceID < 0 {
+		return 0, fmt.Errorf("window %d is gone", window)
+	}
+	out, err = niri("--json", "workspaces")
+	if err != nil {
+		return 0, err
+	}
+	var workspaces []struct {
+		ID  int64 `json:"id"`
+		Idx int   `json:"idx"`
+	}
+	if err := json.Unmarshal(out, &workspaces); err != nil {
+		return 0, err
+	}
+	for _, w := range workspaces {
+		if w.ID == workspaceID {
+			return w.Idx, nil
+		}
+	}
+	return 0, fmt.Errorf("window %d's workspace is gone", window)
 }
 
 func niri(args ...string) ([]byte, error) {
