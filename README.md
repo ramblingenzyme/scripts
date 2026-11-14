@@ -39,6 +39,8 @@ cp homelab/config.example homelab/config
 cp photos/config.example photos/config
 ```
 
+**Video directories** the launcher's stream entry opens are in `launcher/config`, also ignored: `cp launcher/config.example launcher/config`.
+
 **Secrets** go in the keyring through the Secret Service. Each `store` prompts for the value, so it never lands in shell history:
 
 | Script | Secret | Store with |

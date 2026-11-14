@@ -9,8 +9,8 @@
 set -euo pipefail
 
 # Each menu prints its entries: a label, then what picking it does. "menu" opens another menu, "run"
-# detaches a command that reports for itself, "report" one that only prints, and "months" lists months
-# to act on.
+# detaches a command that reports for itself, "report" one that only prints, "months" lists months
+# to act on, and "stream" opens the stream picker on the configured directories.
 menu_top() {
   header actions exit
   entry adguard menu adguard
@@ -37,7 +37,7 @@ menu_photos() {
 menu_stream() {
   header stream top
   # stream asks for videos in yazi and $EDITOR, so it gets a terminal, floated by stream/niri.kdl.
-  entry start run alacritty --class stream-picker --working-directory "$HOME/usr/videos" -e stream
+  entry start stream
 }
 
 # The prompt, and the menu Escape goes back to ("exit" at the top). use-hot-keys is what makes rofi
@@ -50,6 +50,13 @@ entry() {
   local label=$1
   shift
   printf '%s\0info\x1f%s\n' "$label" "$*"
+}
+
+# STREAM_DIRS is read here rather than put in the entry, because rofi's info is split on spaces.
+stream_picker() {
+  local STREAM_DIRS=()
+  source "$(dirname "$(realpath "$0")")/config" 2>/dev/null || true
+  detach alacritty --class stream-picker --working-directory "$HOME/usr/videos" -e stream "${STREAM_DIRS[@]}"
 }
 
 # Fetched months are the ones clear can act on; get works on any, so it lists them all.
@@ -94,6 +101,7 @@ case ${ROFI_RETV:-0} in
   report) detach "$0" --report "${pick[@]:1}" ;;
   menu) "menu_${pick[1]}" ;;
   months) months "${pick[1]}" ;;
+  stream) stream_picker ;;
   esac
   ;;
 10) [[ ${ROFI_DATA:-exit} == exit ]] || "menu_$ROFI_DATA" ;;

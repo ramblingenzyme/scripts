@@ -1,0 +1,6 @@
+# The directories the launcher's stream entry opens in yazi, one after another.
+# Copy to config (gitignored). Without it, stream opens ~/usr/videos.
+STREAM_DIRS=(
+  "$HOME/usr/videos/shows"
+  "$HOME/usr/videos/films"
+)

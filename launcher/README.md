@@ -7,10 +7,12 @@ To add one, add an `entry` line to that feature's `menu_` function in `actions`;
 | File | |
 |---|---|
 | `actions` | the menu, in rofi's script mode |
+| `config.example` | `STREAM_DIRS`, the directories the stream entry opens; copy to `config` (gitignored) |
 | `niri.kdl` | binds Mod+Ctrl+Space, with Escape remapped so it goes back instead of quitting |
 
 ## Install
 
 ```sh
 ../install
+cp config.example config   # then list your video directories
 ```
