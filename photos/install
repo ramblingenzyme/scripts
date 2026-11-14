@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Sets the darktable preferences photo-month depends on. darktablerc can't include another file, and
+# darktable rewrites it on exit, so they're set in place, leaving every other line alone.
+set -euo pipefail
+
+rc=~/.config/darktable/darktablerc
+settings=(
+  # push sends exports from here, sorted by the month each photo was taken.
+  'plugins/imageio/storage/disk/file_directory=$(HOME)/usr/pictures/exports/$(EXIF.YEAR)-$(EXIF.MONTH)/$(FILE_NAME)'
+  # A re-export replaces the earlier file, so push replaces it on the NAS too.
+  'plugins/imageio/storage/disk/overwrite=1'
+  # Sidecars are the per-image copy of edits that backup sends and get restores.
+  'write_sidecar_files=after edit'
+)
+
+if pgrep -x darktable >/dev/null; then
+  # Not a failure: the repo's install would stop before the other features' hooks.
+  echo "photos: darktable is running and would overwrite its preferences on exit; close it and rerun install" >&2
+  exit 0
+fi
+
+mkdir -p "$(dirname "$rc")"
+touch "$rc"
+# Each setting replaces its key's line, or is appended if darktable hasn't written that key yet.
+updated=$(awk -v settings="$(printf '%s\n' "${settings[@]}")" '
+  BEGIN {
+    n = split(settings, lines, "\n")
+    for (i = 1; i <= n; i++) {
+      if (lines[i] == "") continue
+      key = substr(lines[i], 1, index(lines[i], "=") - 1)
+      want[key] = lines[i]
+      order[++count] = key
+    }
+  }
+  {
+    key = substr($0, 1, index($0, "=") - 1)
+    if (key in want) { print want[key]; seen[key] = 1 } else print
+  }
+  END { for (i = 1; i <= count; i++) if (!(order[i] in seen)) print want[order[i]] }
+' "$rc")
+
+if [[ $updated == "$(<"$rc")" ]]; then
+  echo "photos: darktable preferences already set"
+else
+  printf '%s\n' "$updated" >"$rc"
+  echo "photos: set darktable's export path, export overwrite and sidecar preferences"
+fi
