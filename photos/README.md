@@ -41,9 +41,3 @@ The databases are in the home share because they change constantly, and `photos`
 ../install
 cp config.example config   # then fill it in
 ```
-
-Then add to the end of the niri config:
-
-```kdl
-include "/home/ramb/src/scripts/photos/niri.kdl"
-```

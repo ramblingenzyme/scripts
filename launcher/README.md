@@ -14,9 +14,3 @@ To add one, add an `entry` line to that feature's `menu_` function in `actions`;
 ```sh
 ../install
 ```
-
-Then add to the end of the niri config:
-
-```kdl
-include "/home/ramb/src/scripts/launcher/niri.kdl"
-```

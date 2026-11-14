@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs every tool in this repo: Go programs into ~/go/bin, scripts linked into ~/.local/bin,
-# then each directory's own install hook, if it has one, for what's particular to it.
-# What a script shouldn't do (editing the niri config in the dotfiles) is in each directory's README.
+# each directory's niri.kdl into one scripts.kdl the niri config includes, then each directory's
+# own install hook, if it has one, for what's particular to it.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 
@@ -13,6 +13,16 @@ for file in */*; do
   [[ -f $file && -x $file && ${file##*/} != install ]] || continue
   ln -sfn "$PWD/$file" ~/.local/bin/
 done
+
+# Generated, so a new feature's snippet is picked up without touching the dotfiles.
+niri=${XDG_CONFIG_HOME:-~/.config}/niri
+mkdir -p "$niri"
+{
+  echo "// Written by $PWD/install; rerun it rather than editing."
+  for snippet in */niri.kdl; do
+    echo "include \"$PWD/$snippet\""
+  done
+} >"$niri/scripts.kdl"
 
 for hook in */install; do
   [[ -x $hook ]] && "$hook"

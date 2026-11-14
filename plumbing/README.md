@@ -15,12 +15,6 @@ A [plan9port](https://9fans.github.io/plan9port/) plumber setup for niri: highli
 ../install
 ```
 
-Then add to the end of the niri config:
-
-```kdl
-include "/home/ramb/src/scripts/plumbing/niri.kdl"
-```
-
 The plumber reads its rules at startup. After editing them:
 
 ```sh

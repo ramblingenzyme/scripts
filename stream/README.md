@@ -17,9 +17,3 @@ Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf`.
 ```sh
 ../install
 ```
-
-Then add to the end of the niri config:
-
-```kdl
-include "/home/ramb/src/scripts/stream/niri.kdl"
-```

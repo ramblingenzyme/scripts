@@ -19,7 +19,7 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 ./install
 ```
 
-Installs the Go programs into `~/go/bin` and links every other executable into `~/.local/bin`; both need to be on `PATH`. Then it runs each directory's own `install`, if it has one, for setup particular to that feature. Steps a script shouldn't take, like adding a niri `include` to the dotfiles, are in the feature's README; config and secrets are below.
+Installs the Go programs into `~/go/bin` and links every other executable into `~/.local/bin`; both need to be on `PATH`. It writes `~/.config/niri/scripts.kdl`, including every directory's `niri.kdl`, which the niri config includes; a new feature's snippet needs only a rerun. Then it runs each directory's own `install`, if it has one, for setup particular to that feature. Config and secrets are below.
 
 Go programs are built at install time, so after changing one, run `./install` again. Linked scripts take effect immediately.
 
