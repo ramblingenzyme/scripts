@@ -17,8 +17,7 @@ menu_top() {
   if decks_open; then entry decks menu decks; fi
   entry notes menu notes
   entry photos menu photos
-  # stream asks for videos in yazi and $EDITOR, so it gets a terminal, floated by stream/niri.kdl.
-  entry stream stream
+  entry stream menu stream
   entry adguard menu adguard
 }
 
@@ -52,6 +51,13 @@ menu_photos() {
   entry "clear month…" menu months clear
   entry "push exports" run photo-month push
   entry "back up now" run photo-month backup
+}
+
+menu_stream() {
+  header stream "menu top"
+  # stream asks for videos in yazi and $EDITOR, so it gets a terminal, floated by stream/niri.kdl.
+  entry "pick videos…" stream
+  entry "obs + chat" run start_studio
 }
 
 menu_decks() {

@@ -404,6 +404,20 @@ func TestListenOneDeck(t *testing.T) {
 	assertEqual(t, waitExit(t, listener), 0)
 }
 
+func TestListenOpensFirstDeck(t *testing.T) {
+	fresh(t)
+	listener := startListening(t, "0")
+	// Past a poll with no deck running: the listener has to still be there to take the video.
+	time.Sleep(deckPollInterval + 500*time.Millisecond)
+	plumbVideo(t, video("clip1.mp4"))
+	waitUntil(t, func() bool { return isRunning("a") && len(names(t, "a")) == 1 })
+	assertNames(t, "a", "clip1.mp4")
+	assertEqual(t, rofiLabels(t), "a · not open|b · not open|mpv window")
+	time.Sleep(deckPollInterval) // decks are noticed by polling, so a deck quit sooner may never be seen
+	quitDecks()
+	assertEqual(t, waitExit(t, listener), 0)
+}
+
 func TestListenTwoDecks(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("long.mp4"))

@@ -1,0 +1,64 @@
+#!/bin/bash
+# Opens OBS and the Kick dashboard and chat side by side on an empty workspace, and starts the deck
+# picker for plumbed videos.
+set -euo pipefail
+
+# Launches a command and waits to be able to find the Niri window ID via the PID
+# Writes it into a variable name from the first argument
+launch() {
+  "${@:2}" &
+  local PID=$!
+  local WID=""
+
+  while [[ -z "$WID" ]]; do
+    sleep 0.2
+    WID=$(niri msg -j windows | jq ".[] | select(.pid == $PID) | .id")
+  done
+
+  printf -v "$1" '%s' "$WID"
+}
+
+# qutebrowser hands a launch to its running instance and exits, so its window can't be found by PID.
+qutebrowser_windows() {
+  niri msg -j windows | jq -c '[.[] | select(.app_id == "org.qutebrowser.qutebrowser") | .id]'
+}
+
+# niri's dynamic workspaces always keep an empty one last on each output; filling it adds another.
+empty_workspace() {
+  niri msg -j workspaces | jq '[.[] | select(.is_focused) | .output] as [$output]
+    | [.[] | select(.output == $output) | .idx] | max'
+}
+
+workspace_of() {
+  local id
+  id=$(niri msg -j windows | jq ".[] | select(.id == $1) | .workspace_id")
+  niri msg -j workspaces | jq ".[] | select(.id == $id) | .idx"
+}
+
+move() {
+  niri msg action move-window-to-workspace "$2" --window-id "$1" --focus false
+}
+
+# Plumbed videos go to a deck picker, which opens a deck if none is, and exits once the decks quit.
+# Detached into its own session so closing this terminal doesn't take it down mid-stream.
+setsid -f decks listen </dev/null >/dev/null 2>&1
+
+# Their own sessions, so OBS and the browser outlive the terminal this ran in (the launcher's
+# closes when stream exits).
+# setsid execs in place under launch, so it still gets OBS's own PID.
+launch OBS_ID setsid obs
+before=$(qutebrowser_windows)
+setsid -f qutebrowser --target window "https://dashboard.kick.com/stream" "https://kick.com/popout/ramblingenzyme/chat"
+until BROWSER_ID=$(qutebrowser_windows | jq -e --argjson before "$before" '(. - $before)[0]'); do
+  sleep 0.2
+done
+
+# A fresh workspace, so streaming needs no tidying of whatever was open before.
+move "$OBS_ID" "$(empty_workspace)"
+move "$BROWSER_ID" "$(workspace_of "$OBS_ID")"
+# OBS on the left with the browser beside it; niri sizes percentages around the gaps, so they fill
+# the screen exactly. Column moves only act on the focused column.
+niri msg action set-window-width --id "$OBS_ID" 75%
+niri msg action set-window-width --id "$BROWSER_ID" 25%
+niri msg action focus-window --id "$OBS_ID"
+niri msg action move-column-to-first

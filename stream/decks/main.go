@@ -25,7 +25,7 @@ Loading (a video is a URL or a file path; with none given, each clipboard line i
   decks load <deck> [video...]    replace the deck's playlist, paused
   decks queue <deck> [video...]   append to the deck's playlist
   decks listen                    ask in rofi which deck gets each video plumbed to the video port,
-                                  until both decks quit
+                                  until both decks quit; started before them, it waits for one
 
 Playlist (entries are numbered as in ` + "`decks status`" + `):
   decks next <deck>               skip to the deck's next entry

@@ -20,8 +20,9 @@ import (
 
 const deckPollInterval = 2 * time.Second
 
-// listen queues every video plumbed to the video port, until both decks quit. While it holds the port,
-// the plumber delivers there instead of running the rule's fallback.
+// listen queues every video plumbed to the video port, until both decks quit. Started before either
+// deck, it waits for one, so the first plumbed video can be what opens it. While it holds the port, the
+// plumber delivers there instead of running the rule's fallback.
 func listen(ctx context.Context) error {
 	// The plumber copies a message to every reader of a port, so a second handler of video, decks or
 	// not, would act on everything twice. Hence a lock named for the port.
@@ -32,9 +33,15 @@ func listen(ctx context.Context) error {
 	ctx, stop := context.WithCancelCause(ctx)
 	decksQuit := errors.New("both decks quit")
 	go func() {
-		for sleep(ctx, deckPollInterval) == nil {
-			if !isRunning(decks[0]) && !isRunning(decks[1]) {
+		seen := false
+		for {
+			running := isRunning(decks[0]) || isRunning(decks[1])
+			if seen && !running {
 				stop(decksQuit)
+			}
+			seen = seen || running
+			if sleep(ctx, deckPollInterval) != nil {
+				return
 			}
 		}
 	}()

@@ -3,11 +3,9 @@
 Streaming to Kick with two mpv decks on niri's dynamic cast.
 
 - `stream [dirs]`: pick videos in yazi, trim the video and subtitle lists in `$EDITOR`, fetch the subtitles, then run `start_stream`
-- `start_stream FILE`:
-  - loads deck a and starts `decks listen`
-  - opens OBS beside the Kick dashboard and chat in qutebrowser, 75% and 25%, on one empty workspace
-  - puts deck a on another, and live once OBS captures
-- `decks/`: the two decks: load, swap live, loop, and `decks listen` for plumbed videos. A deck launched while the other runs opens on its workspace
+- `start_stream FILE`: loads deck a, runs `start_studio`, then puts deck a on the next empty workspace, and live once OBS captures
+- `start_studio`: opens OBS beside the Kick dashboard and chat in qutebrowser, 75% and 25%, on an empty workspace, and starts `decks listen`
+- `decks/`: the two decks: load, swap live, loop, and `decks listen` for plumbed videos, which opens a deck if none is and exits once they quit. A deck launched while the other runs opens on its workspace
 - `play [mpv args]`: plays the clipboard, a URL or path, in mpv
 - `cast-audio/`: moves the audio of the window the dynamic cast shows to the `obs-audio` sink, and back when the cast moves on or stops
   - finds the audio by the window's PID; for XWayland windows, most games, rofi asks which stream is theirs
