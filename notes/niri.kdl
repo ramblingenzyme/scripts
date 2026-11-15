@@ -1,0 +1,9 @@
+// Included from the main niri config.
+
+window-rule {
+    // The terminal the launcher opens a note in (launcher/actions).
+    match app-id="^note$"
+    open-floating true
+    default-column-width { proportion 0.5; }
+    default-window-height { proportion 0.8; }
+}

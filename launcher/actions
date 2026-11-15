@@ -10,15 +10,16 @@ set -euo pipefail
 
 # Each menu prints its entries: a label, then what picking it does. "menu NAME [ARGS]" opens another
 # menu, "run" detaches a command that reports for itself, "report" one that only prints, and "stream"
-# opens the stream picker on the configured directories.
+# opens the stream picker on the configured directories, "note NAME" opens a note.
 menu_top() {
   header actions exit
-  entry adguard menu adguard
-  # Only while streaming: start_stream opens the decks.
+  # Only while streaming, when it's most likely the pick: start_stream opens the decks.
   if decks_open; then entry decks menu decks; fi
+  entry notes menu notes
   entry photos menu photos
   # stream asks for videos in yazi and $EDITOR, so it gets a terminal, floated by stream/niri.kdl.
   entry stream stream
+  entry adguard menu adguard
 }
 
 menu_adguard() {
@@ -27,6 +28,22 @@ menu_adguard() {
   entry "pause 1 hour" report adguard pause 60
   entry resume report adguard resume
   entry status report adguard status
+}
+
+# Typing a name and pressing Enter starts a note by that name; Ctrl+Enter when it's part of another's,
+# since Enter then picks that one.
+menu_notes() {
+  local notes name
+  header notes "menu top" new-note
+  notes=$(note --list)
+  if [[ -z $notes ]]; then
+    # A row, because rofi closes a menu with none.
+    printf 'no notes yet: type a name, then Enter\0nonselectable\x1ftrue\n'
+    return
+  fi
+  while read -r name; do
+    entry "$name" note "$name"
+  done <<<"$notes"
 }
 
 menu_photos() {
@@ -81,12 +98,14 @@ menu_playlist() {
   done <<<"$listing"
 }
 
-# The prompt, and the pick Escape replays to go back ("exit" at the top). use-hot-keys is what makes rofi
-# hand custom keys, Escape included, to the script. Typed text is accepted as input, not refused with
-# no-custom, because with no entry matching it's all Escape has to hand over; refused, Escape does
-# nothing. Entering unmatched text runs nothing and closes the menu.
+# The prompt, the pick Escape replays to go back ("exit" at the top), and optionally the pick that
+# typed text is appended to when entered, kept together in rofi's data, tab-separated. use-hot-keys is
+# what makes rofi hand custom keys, Escape included, to the script. Typed text is accepted as input,
+# not refused with no-custom, because with no entry matching it's all Escape has to hand over; refused,
+# Escape does nothing. rofi sends it on Enter when no entry matches, or Ctrl+Enter when one does; in a
+# menu without the third argument, that runs nothing and closes rofi.
 header() {
-  printf '\0prompt\x1f%s\n\0use-hot-keys\x1ftrue\n\0data\x1f%s\n' "$1" "$2"
+  printf '\0prompt\x1f%s\n\0use-hot-keys\x1ftrue\n\0data\x1f%s\t%s\n' "$1" "$2" "${3:-}"
 }
 
 entry() {
@@ -100,6 +119,10 @@ stream_picker() {
   local STREAM_DIRS=()
   source "$(dirname "$(realpath "$0")")/config" 2>/dev/null || true
   detach alacritty --class stream-picker --working-directory "$HOME/usr/videos" -e stream "${STREAM_DIRS[@]}"
+}
+
+note_editor() {
+  detach alacritty --class note --working-directory "$HOME/usr/notes" -e note --focus "$@"
 }
 
 # Fetched months are the ones clear can act on; get works on any, so it lists them all.
@@ -135,6 +158,9 @@ choose() {
   report) detach "$0" --report "${pick[@]:1}" ;;
   menu) "menu_${pick[1]}" "${pick[@]:2}" ;;
   stream) stream_picker ;;
+  # Rejoined, since a note's name can have spaces.
+  note) note_editor "${pick[*]:1}" ;;
+  new-note) note_editor --new "${pick[*]:1}" ;;
   esac
 }
 
@@ -154,8 +180,10 @@ if [[ ${1:-} == --report ]]; then
   exit
 fi
 
+IFS=$'\t' read -r parent on_input <<<"${ROFI_DATA:-exit}" || true
 case ${ROFI_RETV:-0} in
 0) menu_top ;;
 1) choose "${ROFI_INFO:-}" ;;
-10) [[ ${ROFI_DATA:-exit} == exit ]] || choose "$ROFI_DATA" ;;
+2) [[ -z $on_input ]] || choose "$on_input ${1:-}" ;;
+10) [[ $parent == exit ]] || choose "$parent" ;;
 esac

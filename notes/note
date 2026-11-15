@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# note                  list the notes
+# note [--focus] NAME   edit the note named NAME, or else the one whose filename contains it, or start
+#                       a new one by that name; --focus opens it in nvim's writing mode (its F10)
+# note [--focus] --new NAME   start a new note by that name, even if one's name contains it
+#   note --list         print the notes' paths, for the launcher
+set -euo pipefail
+
+NOTES=~/usr/notes
+now=$(date '+%Y-%m-%d-%H-%M')
+
+nvim=(nvim)
+if [[ ${1:-} == --focus ]]; then
+  # normal, not normal!, so it runs the init.vim mapping rather than a copy of it
+  nvim+=(+'execute "normal \<F10>"')
+  shift
+fi
+case ${1:-} in
+"") exec tree "$NOTES" ;;
+--list) exec find "$NOTES" -type f -printf '%P\n' ;;
+--new) [[ -n ${2:-} ]] && exec "${nvim[@]}" "$NOTES/$now-$2.md" ;;
+esac
+if (($# != 1)) || [[ $1 == --new ]]; then
+  echo "usage: note [--focus] [[--new] NAME]" >&2
+  exit 2
+fi
+
+# An exact name first, so a note whose name is part of another's can still be opened.
+if [[ -f $NOTES/$1 ]]; then
+  matches=("$NOTES/$1")
+else
+  mapfile -t matches < <(find "$NOTES" -type f -name "*$1*")
+fi
+case ${#matches[@]} in
+0) file="$NOTES/$now-$1.md" ;;
+1) file=${matches[0]} ;;
+*)
+  echo "several notes match $1:" >&2
+  printf '  %s\n' "${matches[@]#"$NOTES/"}" >&2
+  exit 1
+  ;;
+esac
+exec "${nvim[@]}" "$file"

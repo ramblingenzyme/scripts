@@ -9,6 +9,7 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 | `tablet-mode/` | ThinkPad X13 tablet-mode daemon and its DMS plugin |
 | `homelab/` | clients for homelab services: `magnet` (transmission), `paperless` (paperless-ngx), `adguard` (pause blocking); and `services/ebookfs`, a runit service keeping ebookfs mounted at `~/n/ebookfs`, remounting when it stops answering (logs in `~/.local/state/ebookfs-mount`) |
 | `photos/` | camera cards imported to the NAS on insert (`photo-import`), and darktable's month-at-a-time working copies (`photo-month`) |
+| `notes/` | `note`, which edits or starts a note in `~/usr/notes` by name, or starts one with `--new` (`--focus` opens nvim in its F10 writing mode), and the float rule for the launcher's note terminal |
 | `launcher/` | `actions`, a rofi menu (Mod+Ctrl+Space) of the hand-run actions above |
 
 `internal/` holds Go packages shared between features: `instance` keeps a daemon to one running copy through a locked PID file in `$XDG_RUNTIME_DIR`, which `<name> send`-style commands and `pkill --logpidfile --pidfile` can signal safely.
