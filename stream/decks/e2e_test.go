@@ -418,6 +418,28 @@ func TestListenOpensFirstDeck(t *testing.T) {
 	assertEqual(t, waitExit(t, listener), 0)
 }
 
+func TestListenWhile(t *testing.T) {
+	fresh(t)
+	obs := exec.Command("sleep", "60")
+	if err := obs.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { obs.Process.Kill(); obs.Wait() })
+	runDecks(t, "load", "a", video("long.mp4"))
+	listener := startListeningWith(t, []string{"--while", fmt.Sprint(obs.Process.Pid)}, "0", "0")
+	plumbVideo(t, video("clip1.mp4")) // so it's seen deck a before it quits
+	waitUntil(t, func() bool { return len(names(t, "a")) == 2 })
+	quitDecks()
+	time.Sleep(deckPollInterval + 500*time.Millisecond)
+	// Still holding the port, so it can open a deck again.
+	plumbVideo(t, video("clip2.mp4"))
+	waitUntil(t, func() bool { return isRunning("a") && len(names(t, "a")) == 1 })
+	obs.Process.Kill()
+	obs.Wait()
+	assertEqual(t, waitExit(t, listener), 0)
+	quitDecks()
+}
+
 func TestListenTwoDecks(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("long.mp4"))
@@ -572,10 +594,15 @@ func startPlumber(scratch string) (stop func(), err error) {
 // startListening runs decks listen with rofi answering picks in turn.
 func startListening(t *testing.T, picks ...string) *exec.Cmd {
 	t.Helper()
+	return startListeningWith(t, nil, picks...)
+}
+
+func startListeningWith(t *testing.T, flags []string, picks ...string) *exec.Cmd {
+	t.Helper()
 	if err := os.WriteFile(rofiPicks, []byte(strings.Join(picks, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	listener, _ := startDecks(t, "listen")
+	listener, _ := startDecks(t, append([]string{"listen"}, flags...)...)
 	t.Cleanup(func() {
 		if listener.ProcessState == nil {
 			listener.Process.Kill()

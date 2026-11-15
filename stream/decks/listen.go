@@ -20,10 +20,10 @@ import (
 
 const deckPollInterval = 2 * time.Second
 
-// listen queues every video plumbed to the video port, until both decks quit. Started before either
-// deck, it waits for one, so the first plumbed video can be what opens it. While it holds the port, the
-// plumber delivers there instead of running the rule's fallback.
-func listen(ctx context.Context) error {
+// listen queues every video plumbed to the video port until done, asked every deckPollInterval,
+// reports true. While it holds the port, the plumber delivers there instead of running the rule's
+// fallback.
+func listen(ctx context.Context, done func() bool) error {
 	// The plumber copies a message to every reader of a port, so a second handler of video, decks or
 	// not, would act on everything twice. Hence a lock named for the port.
 	if err := instance.Lock("plumb-video"); err != nil {
@@ -31,19 +31,14 @@ func listen(ctx context.Context) error {
 	}
 
 	ctx, stop := context.WithCancelCause(ctx)
-	decksQuit := errors.New("both decks quit")
+	finished := errors.New("done listening")
 	go func() {
-		seen := false
-		for {
-			running := isRunning(decks[0]) || isRunning(decks[1])
-			if seen && !running {
-				stop(decksQuit)
-			}
-			seen = seen || running
+		for !done() {
 			if sleep(ctx, deckPollInterval) != nil {
 				return
 			}
 		}
+		stop(finished)
 	}()
 
 	read := exec.CommandContext(ctx, "/usr/lib/plan9/bin/9p", "read", "plumb/video")
@@ -66,7 +61,7 @@ func listen(ctx context.Context) error {
 		queuePlumbed(ctx, video)
 	}
 	err = read.Wait()
-	if errors.Is(context.Cause(ctx), decksQuit) {
+	if errors.Is(context.Cause(ctx), finished) {
 		return nil
 	}
 	if ctx.Err() != nil {
@@ -76,6 +71,22 @@ func listen(ctx context.Context) error {
 	// Run detached, so stderr is gone; without this, plumbed videos would quietly fall back to mpv.
 	notify("decks listen stopped", err.Error())
 	return err
+}
+
+// decksQuit is done once both decks have quit. Until a deck has run it waits, so a listener started
+// before them can be what opens the first.
+func decksQuit() func() bool {
+	seen := false
+	return func() bool {
+		running := isRunning(decks[0]) || isRunning(decks[1])
+		seen = seen || running
+		return seen && !running
+	}
+}
+
+// exited is done once process pid is gone, whatever the decks do.
+func exited(pid int) func() bool {
+	return func() bool { return syscall.Kill(pid, 0) != nil }
 }
 
 // queuePlumbed asks which deck gets the video, with a rofi picker that preselects the likely one.

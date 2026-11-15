@@ -39,14 +39,14 @@ move() {
   niri msg action move-window-to-workspace "$2" --window-id "$1" --focus false
 }
 
-# Plumbed videos go to a deck picker, which opens a deck if none is, and exits once the decks quit.
-# Detached into its own session so closing this terminal doesn't take it down mid-stream.
-setsid -f decks listen </dev/null >/dev/null 2>&1
-
 # Their own sessions, so OBS and the browser outlive the terminal this ran in (the launcher's
 # closes when stream exits).
 # setsid execs in place under launch, so it still gets OBS's own PID.
 launch OBS_ID setsid obs
+# Plumbed videos go to a deck picker, which can open a deck, for as long as OBS is up.
+# Detached into its own session so closing this terminal doesn't take it down mid-stream.
+OBS_PID=$(niri msg -j windows | jq ".[] | select(.id == $OBS_ID) | .pid")
+setsid -f decks listen --while "$OBS_PID" </dev/null >/dev/null 2>&1
 before=$(qutebrowser_windows)
 setsid -f qutebrowser --target window "https://dashboard.kick.com/stream" "https://kick.com/popout/ramblingenzyme/chat"
 until BROWSER_ID=$(qutebrowser_windows | jq -e --argjson before "$before" '(. - $before)[0]'); do
