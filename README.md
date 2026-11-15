@@ -7,7 +7,7 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 | `stream/` | `decks`, two mpv decks swapped on the niri dynamic cast, and the stream launcher scripts. Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf`; `decks listen` queues plumbed videos through a rofi picker |
 | `plumbing/` | plan9port plumber setup: rules, niri binds, and the `plumb-selection` daemon |
 | `tablet-mode/` | ThinkPad X13 tablet-mode daemon and its DMS plugin |
-| `homelab/` | clients for homelab services: `magnet` (transmission), `paperless` (paperless-ngx), `adguard` (pause blocking) |
+| `homelab/` | clients for homelab services: `magnet` (transmission), `paperless` (paperless-ngx), `adguard` (pause blocking); and `services/ebookfs`, a runit service keeping ebookfs mounted at `~/n/ebookfs`, remounting when it stops answering (logs in `~/.local/state/ebookfs-mount`) |
 | `photos/` | camera cards imported to the NAS on insert (`photo-import`), and darktable's month-at-a-time working copies (`photo-month`) |
 | `launcher/` | `actions`, a rofi menu (Mod+Ctrl+Space) of the hand-run actions above |
 
@@ -32,6 +32,8 @@ The `homelab/` scripts need their service URLs and some credentials, none of whi
 ```sh
 cp homelab/config.example homelab/config
 ```
+
+`EBOOKFS_ADDR` there is the 9P address the ebookfs service mounts. `homelab/install` links each of `homelab/services/` into `~/n/services`, which the per-user runsvdir (see the dotfiles README) watches; it starts within five seconds. Control it with `sv up|down|restart|status ~/n/services/ebookfs`.
 
 **The NAS** for `photo-month` and `photo-import` is in `photos/config`, also ignored. It needs key-based ssh to the NAS, with rsync enabled there:
 

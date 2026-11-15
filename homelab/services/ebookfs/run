@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Keeps ebookfs mounted at ~/n/ebookfs, under the per-user runsvdir. 9pfuse backgrounds itself, so
+# this stays in the foreground checking the mount answers, and exits once it doesn't; runit then
+# runs it again, which remounts. A dead mount would otherwise fail every access with "Transport
+# endpoint is not connected" until someone remounted it by hand.
+set -euo pipefail
+exec 2>&1
+PATH=/usr/lib/plan9/bin:$PATH
+source "$(dirname "$(realpath "$0")")/../../config" 2>/dev/null || true
+: "${EBOOKFS_ADDR:?set EBOOKFS_ADDR in homelab/config}"
+
+mnt=~/n/ebookfs
+mkdir -p "$mnt"
+# Lazy, since a hung mount can't be unmounted outright; it detaches now and goes once unused.
+unmount() { ! findmnt --mountpoint "$mnt" >/dev/null || fusermount -uz "$mnt"; }
+# A mount left by a dead 9pfuse, or one made by hand, would make 9pfuse refuse the mount point.
+unmount
+# sv down; the 9pfuse is detached, so stopping this alone would leave its mount behind.
+trap 'unmount; exit' TERM
+
+if ! 9pfuse "$EBOOKFS_ADDR" "$mnt"; then
+  echo "couldn't mount $EBOOKFS_ADDR"
+  # runit restarts after a second; while the homelab is down, try twice a minute, not every second.
+  sleep 30
+  exit 1
+fi
+echo "mounted $EBOOKFS_ADDR"
+
+# Backgrounded so TERM is handled straight away, not after the sleep.
+while timeout -k 5 10 cat "$mnt/ctl" >/dev/null; do
+  sleep 30 &
+  wait $!
+done
+echo "stopped answering; remounting"
+unmount
+exit 1

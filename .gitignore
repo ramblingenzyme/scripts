@@ -4,3 +4,5 @@
 /homelab/config
 /photos/config
 /launcher/config
+/homelab/services/*/supervise
+/homelab/services/*/log/supervise

@@ -2,3 +2,5 @@
 TRANSMISSION_URL=https://transmission.example.com
 PAPERLESS_URL=https://paperless.example.com
 ADGUARD_URL=https://adguard.example.com
+# ebookfs, as 9pfuse dials it, for the services/ebookfs mount.
+EBOOKFS_ADDR=tcp!ebookfs.example!5640

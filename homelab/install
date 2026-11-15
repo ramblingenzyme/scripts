@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Links each of services/ into the per-user runit service directory that /etc/sv/runsvdir-ramb
+# watches, which starts it within five seconds and restarts it whenever it exits.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+
+svdir=~/n/services
+if [[ ! -d $svdir ]]; then
+  # Not a failure: the repo's install would stop before the other features' hooks.
+  echo "homelab: no $svdir, so no per-user runsvdir to run services; see the README" >&2
+  exit 0
+fi
+for service in services/*/; do
+  ln -sfn "$PWD/${service%/}" "$svdir/"
+done
