@@ -19,7 +19,7 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 ./install
 ```
 
-Installs the Go programs into `~/go/bin` and links every other executable into `~/.local/bin`; both need to be on `PATH`. It writes `~/.config/niri/scripts.kdl`, including every directory's `niri.kdl`, which the niri config includes; a new feature's snippet needs only a rerun. Then it runs each directory's own `install`, if it has one, for setup particular to that feature. Config and secrets are below.
+Installs the Go programs into `~/go/bin` and links every other executable into `~/.local/bin`; both need to be on `PATH`. It writes `~/.config/niri/scripts.kdl`, including every directory's `niri.kdl`, which the niri config includes; a new feature's snippet needs only a rerun. It links every directory's `services/*` into `~/n/services`, which the per-user runsvdir (see the dotfiles README) watches, starting each within five seconds; control one with `sv up|down|restart|status ~/n/services/<name>`. Then it runs each directory's own `install`, if it has one, for setup particular to that feature. Config and secrets are below.
 
 Go programs are built at install time, so after changing one, run `./install` again. Linked scripts take effect immediately.
 
@@ -33,7 +33,7 @@ The `homelab/` scripts need their service URLs and some credentials, none of whi
 cp homelab/config.example homelab/config
 ```
 
-`EBOOKFS_ADDR` there is the 9P address the ebookfs service mounts. `homelab/install` links each of `homelab/services/` into `~/n/services`, which the per-user runsvdir (see the dotfiles README) watches; it starts within five seconds. Control it with `sv up|down|restart|status ~/n/services/ebookfs`.
+`EBOOKFS_ADDR` there is the 9P address the ebookfs service mounts.
 
 **The NAS** for `photo-month` and `photo-import` is in `photos/config`, also ignored. It needs key-based ssh to the NAS, with rsync enabled there:
 

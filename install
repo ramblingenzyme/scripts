@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs every tool in this repo: Go programs into ~/go/bin, scripts linked into ~/.local/bin,
-# each directory's niri.kdl into one scripts.kdl the niri config includes, then each directory's
-# own install hook, if it has one, for what's particular to it.
+# each directory's niri.kdl into one scripts.kdl the niri config includes, each directory's runit
+# services into the per-user service directory, then each directory's own install hook, if it has
+# one, for what's particular to it.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 
@@ -23,6 +24,17 @@ mkdir -p "$niri"
     echo "include \"$PWD/$snippet\""
   done
 } >"$niri/scripts.kdl"
+
+# /etc/sv/runsvdir-ramb watches this, starting a linked service within five seconds and restarting
+# it whenever it exits.
+svdir=~/n/services
+if [[ -d $svdir ]]; then
+  for service in */services/*/; do
+    ln -sfn "$PWD/${service%/}" "$svdir/"
+  done
+else
+  echo "no $svdir, so no per-user runsvdir to run services; see the dotfiles README" >&2
+fi
 
 for hook in */install; do
   [[ -x $hook ]] && "$hook"
