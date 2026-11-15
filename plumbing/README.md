@@ -2,12 +2,10 @@
 
 A [plan9port](https://9fans.github.io/plan9port/) plumber setup for niri: highlight or copy some text, press a key, and it opens in the right program. URLs go to mpv or firefox, file paths to zathura, epy or feh. While streaming, video URLs go to a deck picker instead (`decks listen` in `../stream`, which holds the plumber's `video` port).
 
-| File | |
-|---|---|
-| `plumbing` | the plumber's rules |
-| `install` | links the rules to `~/lib/plumbing`; run by the repo's `install` |
-| `niri.kdl` | starts the plumber and the selection daemon, sets `NAMESPACE`, binds Mod+O and Mod+MouseMiddle |
-| `plumb-selection/` | the daemon that decides which selection a keypress plumbs |
+- `plumbing`: the plumber's rules
+- `install`: links the rules to `~/lib/plumbing`; run by the repo's `install`
+- `niri.kdl`: starts the plumber and the selection daemon, sets `NAMESPACE`, binds Mod+O and Mod+MouseMiddle
+- `plumb-selection/`: the daemon that decides which selection a keypress plumbs
 
 ## Install
 
@@ -25,10 +23,8 @@ The plumber reads its rules at startup. After editing them:
 
 Sends whichever Wayland selection changed last to the plumber: the highlighted text (primary selection) or the clipboard. One key plumbs what you just highlighted *or* the link you just right-click copied.
 
-| Command | Effect |
-|---|---|
-| `plumb-selection` | Run the daemon. Refuses to start if one is already running |
-| `plumb-selection send` | Plumb the newest selection (sends `SIGUSR1` to the daemon) |
+- `plumb-selection`: runs the daemon, refusing to start if one is already running
+- `plumb-selection send`: plumbs the newest selection, by sending `SIGUSR1` to the daemon
 
 ### Why a daemon
 
