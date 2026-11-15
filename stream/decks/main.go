@@ -17,6 +17,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/ramblingenzyme/scripts/internal/niri"
 )
 
 const usage = `Two mpv decks, a and b, swapped on the niri dynamic cast like DJ decks.
@@ -108,16 +110,13 @@ func run(ctx context.Context, args []string) error {
 	case command == "queue":
 		return load(ctx, deck, false, rest)
 	case command == "clear" && len(rest) == 0:
-		_, err := ipc(deck, "playlist-clear")
-		return err
+		return do(deck, "playlist-clear")
 	case command == "loop" && len(rest) == 1 && (rest[0] == "on" || rest[0] == "off"):
 		return set(deck, "loop-playlist", map[string]string{"on": "inf", "off": "no"}[rest[0]])
 	case command == "next" && len(rest) == 0:
-		_, err := ipc(deck, "playlist-next")
-		return err
+		return do(deck, "playlist-next")
 	case command == "prev" && len(rest) == 0:
-		_, err := ipc(deck, "playlist-prev")
-		return err
+		return do(deck, "playlist-prev")
 	case command == "jump" && len(rest) == 1 && isNumber(rest[0]):
 		index, err := entryIndex(deck, rest[0])
 		if err != nil {
@@ -131,11 +130,11 @@ func run(ctx context.Context, args []string) error {
 	case command == "live" && len(rest) == 0:
 		return live(ctx, deck, true)
 	case command == "window" && len(rest) == 0:
-		window, found, err := windowID(deck)
+		window, found, err := deckWindow(deck)
 		if err != nil || !found {
 			return fmt.Errorf("deck %s has no window", deck)
 		}
-		fmt.Println(window)
+		fmt.Println(window.ID)
 		return nil
 	}
 	return errUsage
@@ -179,11 +178,11 @@ func load(ctx context.Context, deck string, replace bool, videos []string) error
 		}
 		mode = "replace"
 	}
-	if _, err := ipc(deck, "loadfile", targets[0], mode); err != nil {
+	if err := do(deck, "loadfile", targets[0], mode); err != nil {
 		return err
 	}
 	for _, target := range targets[1:] {
-		if _, err := ipc(deck, "loadfile", target, "append"); err != nil {
+		if err := do(deck, "loadfile", target, "append"); err != nil {
 			return err
 		}
 	}
@@ -248,16 +247,16 @@ func launch(ctx context.Context, deck string) error {
 	deadline := time.Now().Add(windowTimeout)
 	for time.Now().Before(deadline) {
 		if isRunning(deck) {
-			window, found, err := windowID(deck)
+			window, found, err := deckWindow(deck)
 			if err != nil {
 				return err
 			}
 			if found {
-				if err := joinOtherDeck(deck, window); err != nil {
+				if err := joinOtherDeck(deck, window.ID); err != nil {
 					return err
 				}
 				// Both decks fill the screen, so swapping never changes the cast's frame size.
-				return niriAction("fullscreen-window", "--id", strconv.FormatInt(window, 10))
+				return niri.Action("fullscreen-window", "--id", strconv.FormatInt(window.ID, 10))
 			}
 		}
 		if err := sleep(ctx, 250*time.Millisecond); err != nil {
@@ -300,8 +299,7 @@ func remove(deck, number string) error {
 			return fmt.Errorf("entry %s is on air on deck %s; swap first", number, deck)
 		}
 	}
-	_, err = ipc(deck, "playlist-remove", index)
-	return err
+	return do(deck, "playlist-remove", index)
 }
 
 func move(deck, from, to string) error {
@@ -317,8 +315,7 @@ func move(deck, from, to string) error {
 	if source < target {
 		target++
 	}
-	_, err = ipc(deck, "playlist-move", source, target)
-	return err
+	return do(deck, "playlist-move", source, target)
 }
 
 // cueNext steps past the finished video so swapping back starts the next one.
@@ -338,8 +335,7 @@ func cueNext(deck string) error {
 	if position >= count-1 && !looping {
 		return nil
 	}
-	_, err = ipc(deck, "playlist-next")
-	return err
+	return do(deck, "playlist-next")
 }
 
 func isLooping(deck string) (bool, error) {
@@ -393,14 +389,14 @@ func live(ctx context.Context, deck string, rewind bool) (err error) {
 			return err
 		}
 	}
-	window, found, err := windowID(deck)
+	window, found, err := deckWindow(deck)
 	if err != nil {
 		return err
 	}
 	if !found {
 		return fmt.Errorf("deck %s has no window", deck)
 	}
-	if err := niriAction("set-dynamic-cast-window", "--id", strconv.FormatInt(window, 10)); err != nil {
+	if err := niri.Action("set-dynamic-cast-window", "--id", strconv.FormatInt(window.ID, 10)); err != nil {
 		return err
 	}
 	if err := set(deck, "pause", false); err != nil {
@@ -421,7 +417,7 @@ func live(ctx context.Context, deck string, rewind bool) (err error) {
 			return err
 		}
 		if rewind && !held {
-			if _, err := ipc(out, "seek", -fadeDuration.Seconds(), "relative+exact"); err != nil {
+			if err := do(out, "seek", -fadeDuration.Seconds(), "relative+exact"); err != nil {
 				return err
 			}
 		}
@@ -563,43 +559,23 @@ func clock(seconds *float64) string {
 
 // --- niri ---
 
-// liveDeck is the deck niri's dynamic cast shows, or "" for none. niri only lists casts while
-// something (OBS) captures one.
+// liveDeck is the deck niri's dynamic cast shows, or "" for none.
 func liveDeck() (string, error) {
-	out, err := niri("--json", "casts")
-	if err != nil {
+	cast, err := niri.CastWindow()
+	if err != nil || cast == 0 {
 		return "", err
 	}
-	var casts []struct {
-		Target          json.RawMessage `json:"target"`
-		IsDynamicTarget bool            `json:"is_dynamic_target"`
-	}
-	if err := json.Unmarshal(out, &casts); err != nil {
-		return "", err
-	}
-	for _, cast := range casts {
-		// Non-window targets (an output, or nothing) are bare strings or other shapes; no deck is live then.
-		var target struct {
-			Window *struct {
-				ID int64 `json:"id"`
-			} `json:"Window"`
-		}
-		if !cast.IsDynamicTarget || json.Unmarshal(cast.Target, &target) != nil || target.Window == nil {
+	for _, deck := range decks {
+		if !isRunning(deck) {
 			continue
 		}
-		for _, deck := range decks {
-			if !isRunning(deck) {
-				continue
-			}
-			window, found, err := windowID(deck)
-			if err != nil {
-				return "", err
-			}
-			if found && window == target.Window.ID {
-				return deck, nil
-			}
+		window, found, err := deckWindow(deck)
+		if err != nil {
+			return "", err
 		}
-		return "", nil
+		if found && window.ID == cast {
+			return deck, nil
+		}
 	}
 	return "", nil
 }
@@ -612,28 +588,21 @@ func requireLiveDeck() (string, error) {
 	return deck, err
 }
 
-func windowID(deck string) (int64, bool, error) {
+func deckWindow(deck string) (niri.Window, bool, error) {
 	pid, err := get[int](deck, "pid")
 	if err != nil {
-		return 0, false, err
+		return niri.Window{}, false, err
 	}
-	out, err := niri("--json", "windows")
+	windows, err := niri.Windows()
 	if err != nil {
-		return 0, false, err
-	}
-	var windows []struct {
-		ID  int64 `json:"id"`
-		PID int   `json:"pid"`
-	}
-	if err := json.Unmarshal(out, &windows); err != nil {
-		return 0, false, err
+		return niri.Window{}, false, err
 	}
 	for _, w := range windows {
 		if w.PID == pid {
-			return w.ID, true, nil
+			return w, true, nil
 		}
 	}
-	return 0, false, nil
+	return niri.Window{}, false, nil
 }
 
 // joinOtherDeck moves a newly launched deck's window to the other deck's workspace. A deck opens
@@ -644,71 +613,33 @@ func joinOtherDeck(deck string, window int64) error {
 	if !isRunning(other) {
 		return nil
 	}
-	otherWindow, found, err := windowID(other)
+	otherWindow, found, err := deckWindow(other)
 	if err != nil || !found {
 		return err
 	}
-	workspace, err := workspaceIndex(otherWindow)
+	workspace, err := workspaceIndex(otherWindow.WorkspaceID)
 	if err != nil {
 		return err
 	}
-	return niriAction("move-window-to-workspace", strconv.Itoa(workspace),
+	return niri.Action("move-window-to-workspace", strconv.Itoa(workspace),
 		"--window-id", strconv.FormatInt(window, 10), "--focus", "false")
 }
 
-// workspaceIndex is the index niri's actions take for the workspace holding window; windows only
-// report the workspace's id.
-func workspaceIndex(window int64) (int, error) {
-	out, err := niri("--json", "windows")
-	if err != nil {
-		return 0, err
-	}
-	var windows []struct {
-		ID          int64 `json:"id"`
-		WorkspaceID int64 `json:"workspace_id"`
-	}
-	if err := json.Unmarshal(out, &windows); err != nil {
-		return 0, err
-	}
-	workspaceID := int64(-1)
-	for _, w := range windows {
-		if w.ID == window {
-			workspaceID = w.WorkspaceID
-		}
-	}
-	if workspaceID < 0 {
-		return 0, fmt.Errorf("window %d is gone", window)
-	}
-	out, err = niri("--json", "workspaces")
-	if err != nil {
-		return 0, err
-	}
+// workspaceIndex is the index niri's actions take for a workspace; windows only report its id.
+func workspaceIndex(id int64) (int, error) {
 	var workspaces []struct {
 		ID  int64 `json:"id"`
 		Idx int   `json:"idx"`
 	}
-	if err := json.Unmarshal(out, &workspaces); err != nil {
+	if err := niri.JSON("workspaces", &workspaces); err != nil {
 		return 0, err
 	}
 	for _, w := range workspaces {
-		if w.ID == workspaceID {
+		if w.ID == id {
 			return w.Idx, nil
 		}
 	}
-	return 0, fmt.Errorf("window %d's workspace is gone", window)
-}
-
-func niri(args ...string) ([]byte, error) {
-	out, err := exec.Command("niri", append([]string{"msg"}, args...)...).Output()
-	if err != nil {
-		return nil, fmt.Errorf("niri msg %s: %w", strings.Join(args, " "), err)
-	}
-	return out, nil
-}
-
-func niriAction(args ...string) error {
-	_, err := niri(append([]string{"action"}, args...)...)
-	return err
+	return 0, fmt.Errorf("workspace %d is gone", id)
 }
 
 // --- helpers ---

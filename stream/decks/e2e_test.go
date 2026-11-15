@@ -388,13 +388,11 @@ func TestHelp(t *testing.T) {
 	assert(t, strings.HasPrefix(failDecks(t, "bogus"), "Two mpv decks"), "unknown command shows usage")
 }
 
-// --- harness ---
-
 func TestListenOneDeck(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("long.mp4"))
 	runDecks(t, "live", "a")
-	listener := startListening(t, "0")
+	listener := startListening(t, nil, "0")
 	plumbVideo(t, video("clip1.mp4"))
 	waitUntil(t, func() bool { return len(names(t, "a")) == 2 })
 	assertNames(t, "a", "long.mp4", "clip1.mp4")
@@ -406,7 +404,7 @@ func TestListenOneDeck(t *testing.T) {
 
 func TestListenOpensFirstDeck(t *testing.T) {
 	fresh(t)
-	listener := startListening(t, "0")
+	listener := startListening(t, nil, "0")
 	// Past a poll with no deck running: the listener has to still be there to take the video.
 	time.Sleep(deckPollInterval + 500*time.Millisecond)
 	plumbVideo(t, video("clip1.mp4"))
@@ -426,7 +424,7 @@ func TestListenWhile(t *testing.T) {
 	}
 	t.Cleanup(func() { obs.Process.Kill(); obs.Wait() })
 	runDecks(t, "load", "a", video("long.mp4"))
-	listener := startListeningWith(t, []string{"--while", fmt.Sprint(obs.Process.Pid)}, "0", "0")
+	listener := startListening(t, []string{"--while", fmt.Sprint(obs.Process.Pid)}, "0", "0")
 	plumbVideo(t, video("clip1.mp4")) // so it's seen deck a before it quits
 	waitUntil(t, func() bool { return len(names(t, "a")) == 2 })
 	quitDecks()
@@ -445,7 +443,7 @@ func TestListenTwoDecks(t *testing.T) {
 	runDecks(t, "load", "a", video("long.mp4"))
 	runDecks(t, "live", "a")
 	runDecks(t, "queue", "b", video("clip2.mp4"))
-	startListening(t, "0")
+	startListening(t, nil, "0")
 	plumbVideo(t, video("clip1.mp4"))
 	waitUntil(t, func() bool { return len(names(t, "b")) == 2 })
 	assertNames(t, "b", "clip2.mp4", "clip1.mp4")
@@ -458,7 +456,7 @@ func TestListenPicksOtherDeckAndCancels(t *testing.T) {
 	runDecks(t, "load", "a", video("long.mp4"))
 	runDecks(t, "live", "a")
 	runDecks(t, "queue", "b", video("clip2.mp4"))
-	startListening(t, "", "1") // Escape, then the second choice
+	startListening(t, nil, "", "1") // Escape, then the second choice
 	plumbVideo(t, video("clip1.mp4"))
 	plumbVideo(t, video("clip3.mp4"))
 	// Messages are handled in order, so once clip3 lands, clip1 was already dropped.
@@ -470,10 +468,12 @@ func TestListenPicksOtherDeckAndCancels(t *testing.T) {
 func TestListenOnlyOnce(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("long.mp4"))
-	startListening(t, "")
+	startListening(t, nil, "")
 	plumbVideo(t, video("clip1.mp4")) // accepted, so the first listener is up and holds the lock
 	assert(t, strings.Contains(failDecks(t, "listen"), "already running"), "a second listener would queue everything twice")
 }
+
+// --- harness ---
 
 func setup(scratch string) error {
 	realMPV, err := exec.LookPath("mpv")
@@ -591,13 +591,8 @@ func startPlumber(scratch string) (stop func(), err error) {
 	}
 }
 
-// startListening runs decks listen with rofi answering picks in turn.
-func startListening(t *testing.T, picks ...string) *exec.Cmd {
-	t.Helper()
-	return startListeningWith(t, nil, picks...)
-}
-
-func startListeningWith(t *testing.T, flags []string, picks ...string) *exec.Cmd {
+// startListening runs decks listen with flags, and rofi answering picks in turn.
+func startListening(t *testing.T, flags []string, picks ...string) *exec.Cmd {
 	t.Helper()
 	if err := os.WriteFile(rofiPicks, []byte(strings.Join(picks, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)

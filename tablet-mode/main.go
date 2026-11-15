@@ -61,14 +61,17 @@ func killExisting() {
 }
 
 func cleanup() {
-	if rot8Proc != nil {
-		rot8Proc.Process.Signal(syscall.SIGTERM)
-		rot8Proc.Wait()
+	stop(&rot8Proc)
+	stop(&squeekProc)
+}
+
+func stop(proc **exec.Cmd) {
+	if *proc == nil {
+		return
 	}
-	if squeekProc != nil {
-		squeekProc.Process.Signal(syscall.SIGTERM)
-		squeekProc.Wait()
-	}
+	(*proc).Process.Signal(syscall.SIGTERM)
+	(*proc).Wait()
+	*proc = nil
 }
 
 func run(name string, args ...string) {
@@ -76,11 +79,7 @@ func run(name string, args ...string) {
 }
 
 func setRot8(enabled bool) {
-	if rot8Proc != nil {
-		rot8Proc.Process.Signal(syscall.SIGTERM)
-		rot8Proc.Wait()
-		rot8Proc = nil
-	}
+	stop(&rot8Proc)
 	if !enabled {
 		return
 	}

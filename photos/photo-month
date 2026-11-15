@@ -111,30 +111,30 @@ push() {
   notify "pushed exports" "$(grep -c '[^/]$' <<<"$sent" || true) new or re-exported files"
 }
 
+# A failed backup must not leave its snapshots behind: they're newer than the databases now, so the
+# next run would think it had already sent them.
+backup_failed() {
+  rm -f "$SNAPSHOTS"/*.db
+  die "$1"
+}
+
 backup() {
   mkdir -p "$SNAPSHOTS"
   local db changed=()
   for db in library data; do
     [[ $DARKTABLE/$db.db -nt $SNAPSHOTS/$db.db ]] || continue
     # .backup takes a consistent copy even while darktable has the database open.
-    sqlite3 "$DARKTABLE/$db.db" ".backup '$SNAPSHOTS/$db.db'" || fail "copying $db.db"
+    sqlite3 "$DARKTABLE/$db.db" ".backup '$SNAPSHOTS/$db.db'" || backup_failed "copying $db.db"
     changed+=("$db.db")
   done
   if ((${#changed[@]})); then
-    ssh "$NAS" "mkdir -p '$NAS_BACKUP'" || fail "couldn't reach the NAS"
-    rsync -t "${changed[@]/#/$SNAPSHOTS/}" "$NAS:$NAS_BACKUP/" || fail "sending the databases failed"
+    ssh "$NAS" "mkdir -p '$NAS_BACKUP'" || backup_failed "couldn't reach the NAS"
+    rsync -t "${changed[@]/#/$SNAPSHOTS/}" "$NAS:$NAS_BACKUP/" || backup_failed "sending the databases failed"
   fi
   local sidecars
-  sidecars=$(send_sidecars) || fail "sending sidecars failed"
+  sidecars=$(send_sidecars) || backup_failed "sending sidecars failed"
   ((${#changed[@]} || sidecars)) || return 0
   notify "backed up darktable" "${changed[*]:-no database changes}, $sidecars sidecars"
-}
-
-# A failed backup must not leave its snapshots behind: they're newer than the databases now, so the
-# next run would think it had already sent them.
-fail() {
-  rm -f "$SNAPSHOTS"/*.db
-  die "$1"
 }
 
 # Mirrors every sidecar under $WORK to $NAS_BACKUP/xmp/YYYY-MM, without deleting any there, and

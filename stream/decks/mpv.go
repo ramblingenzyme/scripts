@@ -65,15 +65,19 @@ func get[T any](deck, property string) (T, error) {
 	return value, nil
 }
 
-func set(deck, property string, value any) error {
-	_, err := ipc(deck, "set_property", property, value)
+// do runs a command whose reply carries nothing.
+func do(deck string, command ...any) error {
+	_, err := ipc(deck, command...)
 	return err
+}
+
+func set(deck, property string, value any) error {
+	return do(deck, "set_property", property, value)
 }
 
 func isRunning(deck string) bool {
 	// Any failure counts: a deck mid-shutdown still accepts connections, then drops them.
-	_, err := ipc(deck, "get_property", "pid")
-	return err == nil
+	return do(deck, "get_property", "pid") == nil
 }
 
 // waitForEOF blocks until the deck's current video ends. It reports false if the deck closes
