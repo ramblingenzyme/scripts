@@ -82,9 +82,11 @@ menu_playlist() {
 }
 
 # The prompt, and the pick Escape replays to go back ("exit" at the top). use-hot-keys is what makes rofi
-# hand custom keys, Escape included, to the script.
+# hand custom keys, Escape included, to the script. Typed text is accepted as input, not refused with
+# no-custom, because with no entry matching it's all Escape has to hand over; refused, Escape does
+# nothing. Entering unmatched text runs nothing and closes the menu.
 header() {
-  printf '\0prompt\x1f%s\n\0no-custom\x1ftrue\n\0use-hot-keys\x1ftrue\n\0data\x1f%s\n' "$1" "$2"
+  printf '\0prompt\x1f%s\n\0use-hot-keys\x1ftrue\n\0data\x1f%s\n' "$1" "$2"
 }
 
 entry() {
