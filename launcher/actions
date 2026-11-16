@@ -13,8 +13,8 @@ set -euo pipefail
 # opens the stream picker on the configured directories, "note NAME" opens a note.
 menu_top() {
   header actions exit
-  # Only while streaming, when it's most likely the pick: start_stream opens the decks.
-  if decks_open; then entry decks menu decks; fi
+  # Only while streaming, when it's most likely the pick.
+  if streaming; then entry decks menu decks; fi
   entry notes menu notes
   entry photos menu photos
   entry stream menu stream
@@ -62,12 +62,12 @@ menu_stream() {
 
 menu_decks() {
   header decks "menu top"
-  entry swap report decks swap
-  entry "swap after this video" report decks swap-after
-  entry status report decks status
   # Both, even with only one running: loading a stopped deck is what starts it.
   entry "deck a…" menu deck a
   entry "deck b…" menu deck b
+  entry swap report decks swap
+  entry "swap after this video" report decks swap-after
+  entry status report decks status
 }
 
 # load and queue read the clipboard, one video per line.
@@ -150,10 +150,10 @@ menu_months() {
 }
 
 # Asks the decks themselves, since a crashed deck leaves its socket behind.
-decks_open() {
-  local status
-  status=$(decks status 2>/dev/null) || return 1
-  grep -qv 'not running$' <<<"$status"
+# The decks' listener runs as long as OBS does, from start_studio; a deck can also be open without it.
+streaming() {
+  pkill --signal 0 -LF "${XDG_RUNTIME_DIR:-/tmp}/plumb-video.pid" 2>/dev/null ||
+    decks status 2>/dev/null | grep -qv 'not running$'
 }
 
 choose() {
