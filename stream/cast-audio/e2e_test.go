@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -88,11 +89,21 @@ func TestAudioFollowsTheCast(t *testing.T) {
 	}
 	t.Cleanup(func() { satellite.Process.Kill(); satellite.Wait() })
 
+	// A browser on Chromium's engine, which plays audio from a child process, not the window's.
+	chromium := exec.Command("sh", "-c", "sleep 60 & wait")
+	if err := chromium.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { chromium.Process.Kill(); chromium.Wait() })
+	audioService := childOf(t, chromium.Process.Pid)
+	t.Cleanup(func() { syscall.Kill(audioService, syscall.SIGKILL) })
+
 	const firefox, music, deck = 4242, 1111, 7777
 	writeJSON(t, filepath.Join(scratch, "windows"), []map[string]any{
 		{"id": 9, "pid": firefox},
 		{"id": 1, "pid": deck},
 		{"id": 12, "pid": satellite.Process.Pid},
+		{"id": 20, "pid": chromium.Process.Pid},
 	})
 	pwGraph := filepath.Join(scratch, "graph")
 	g := &fakeGraph{}
@@ -101,6 +112,7 @@ func TestAudioFollowsTheCast(t *testing.T) {
 	g.stream(5, firefox, "Firefox", "video", speakers)
 	g.stream(6, music, "Music", "song", speakers)
 	g.stream(8, deck, "mpv", "deck a", obs) // the decks' profile plays into obs-audio
+	g.stream(11, audioService, "qutebrowser", "Playback", speakers)
 	writeJSON(t, pwGraph, g.objects)
 
 	niriEvents, pactlEvents := filepath.Join(scratch, "niri-events"), filepath.Join(scratch, "pactl-events")
@@ -175,15 +187,19 @@ func TestAudioFollowsTheCast(t *testing.T) {
 	send(pactl, "Event 'new' on sink-input #10")
 	waitFor("the browser's new stream is on air", on(10))
 
+	castTo(20)
+	waitFor("the Chromium-engine browser's audio is on air", on(11))
+	waitFor("the first browser's audio is off air", off(5, 10))
+
 	castTo(1)
-	waitFor("the browser's audio is off air", off(5, 10))
+	waitFor("the browsers' audio is off air", off(5, 10, 11))
 	if strings.Contains(read(pwLog), "81 ") || strings.Contains(read(pwLog), "82 ") {
 		t.Error("the deck's stream was relinked; it's on obs-audio already")
 	}
 
 	castTo(12)
 	waitFor("the picked stream is on air", on(6))
-	if shown := read(rofiLog); shown != "Firefox · video\nMusic · song\nFirefox · track 2\nno audio" {
+	if shown := read(rofiLog); shown != "Firefox · video\nMusic · song\nqutebrowser · Playback\nFirefox · track 2\nno audio" {
 		t.Errorf("rofi was shown %q", shown)
 	}
 
@@ -193,6 +209,20 @@ func TestAudioFollowsTheCast(t *testing.T) {
 	if playsTo(8) != "obs-audio" {
 		t.Error("the deck's stream left obs-audio")
 	}
+}
+
+// childOf waits for the process's first child to start.
+func childOf(t *testing.T, pid int) int {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		children, _ := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", pid, pid))
+		if fields := strings.Fields(string(children)); len(fields) > 0 {
+			child, _ := strconv.Atoi(fields[0])
+			return child
+		}
+	}
+	t.Fatalf("process %d started no child", pid)
+	return 0
 }
 
 // openFIFO blocks until the fake reading it has started.

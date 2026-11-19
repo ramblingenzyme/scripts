@@ -126,7 +126,7 @@ func (air *onAir) keepOn() error {
 	}
 	var errs []error
 	for _, s := range g.streams {
-		if s.PID == air.pid && !s.playsOnlyTo(obsSink) {
+		if descendsFrom(s.PID, air.pid) && !s.playsOnlyTo(obsSink) {
 			errs = append(errs, air.send(g, s))
 		}
 	}

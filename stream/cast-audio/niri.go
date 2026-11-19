@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/ramblingenzyme/scripts/internal/niri"
@@ -30,6 +31,29 @@ func windowPID(window int64) (int, error) {
 		}
 	}
 	return 0, nil
+}
+
+// descendsFrom reports whether pid is the process or one of its descendants. Programs built on
+// Chromium's engine, like Chromium, Electron apps, and qutebrowser through QtWebEngine, play audio
+// from a child audio-service process, not the one owning the window.
+func descendsFrom(pid, process int) bool {
+	for pid > 1 {
+		if pid == process {
+			return true
+		}
+		stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+		if err != nil {
+			return false
+		}
+		// The command name in parens can hold spaces and parens, so fields are counted after the
+		// last ")": state ppid.
+		fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
+		if len(fields) < 2 {
+			return false
+		}
+		pid, _ = strconv.Atoi(fields[1])
+	}
+	return false
 }
 
 func isXWayland(pid int) bool {
