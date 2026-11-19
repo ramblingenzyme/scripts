@@ -3,7 +3,7 @@
 # note [--focus] NAME   edit the note named NAME, or else the one whose filename contains it, or start
 #                       a new one by that name; --focus opens it in nvim's writing mode (its F10)
 # note [--focus] --new NAME   start a new note by that name, even if one's name contains it
-#   note --list         print the notes' paths, for the launcher
+#   note --list         print the notes' paths, most recently changed first, for the launcher
 set -euo pipefail
 
 NOTES=~/usr/notes
@@ -17,7 +17,7 @@ if [[ ${1:-} == --focus ]]; then
 fi
 case ${1:-} in
 "") exec tree "$NOTES" ;;
---list) exec find "$NOTES" -type f -printf '%P\n' ;;
+--list) find "$NOTES" -type f -printf '%T@ %P\n' | sort -rn | cut -d' ' -f2-; exit ;;
 --new) [[ -n ${2:-} ]] && exec "${nvim[@]}" "$NOTES/$now-$2.md" ;;
 esac
 if (($# != 1)) || [[ $1 == --new ]]; then
