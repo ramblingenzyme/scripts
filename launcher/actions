@@ -55,6 +55,7 @@ menu_photos() {
 
 menu_stream() {
   header stream "menu top"
+  entry "mute/unmute obs monitor" report obs-monitor
   # stream asks for videos in yazi and $EDITOR, so it gets a terminal, floated by stream/niri.kdl.
   entry "pick videos…" stream
   entry "obs + chat" run start_studio

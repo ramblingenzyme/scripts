@@ -13,9 +13,11 @@ Streaming to Kick with two mpv decks on niri's dynamic cast.
   - keeps the window's program on air while cast: streams it opens or starts playing later, and ones WirePlumber or EasyEffects relink to their usual sink, as on a track change
   - leaves streams already on `obs-audio`, like the decks', alone
 - `services/cast-audio`: runs `cast-audio` under the per-user runsvdir once niri is up; logs in `~/.local/state/cast-audio`
+- `services/obs-monitor`: plays `obs-audio` through your speakers, so you hear what's on air, in place of OBS's monitoring, which runs about 10 s late; logs in `~/.local/state/obs-monitor`
+- `obs-monitor`: mutes or unmutes it, leaving the stream running; also in the launcher's stream menu
 - `niri.kdl`: floats the `stream-picker` terminal the launcher opens for `stream`
 
-Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf`, and the `obs-audio` sink from their pipewire config.
+Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf`, and the `obs-audio` sink from their pipewire config. In OBS, the source capturing `obs-audio.monitor` has monitoring off; `services/obs-monitor` does that job.
 
 ## Install
 

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Plays obs-audio through your speakers, so you hear what's on air: the decks, and whatever
+# cast-audio puts there. OBS's own monitoring runs about 10 s behind here; a loopback doesn't.
+# obs-monitor mutes it, which leaves the stream running.
+exec 2>&1
+source "$(dirname "$(realpath "$0")")/../../../internal/niri/session.bash"
+# dont-fallback: without obs-audio, WirePlumber would capture the default source, the mic, instead.
+exec pw-loopback -n obs-audio-monitor -C obs-audio \
+  -i 'stream.capture.sink=true node.dont-fallback=true' \
+  -o 'media.name="obs-audio monitor" node.description="obs-audio monitor"'

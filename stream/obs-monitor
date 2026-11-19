@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Mutes or unmutes the obs-audio monitor, services/obs-monitor, and prints which it is now. Muted,
+# you stop hearing what's on air; the stream carries on.
+set -euo pipefail
+
+monitor() {
+  pactl -f json list sink-inputs 2>/dev/null |
+    jq -e '.[] | select(.properties["node.name"] == "output.obs-audio-monitor")'
+}
+
+index=$(monitor | jq .index) || {
+  echo "the obs-monitor service isn't running" >&2
+  exit 1
+}
+pactl set-sink-input-mute "$index" toggle
+monitor | jq -r 'if .mute then "obs monitor muted" else "obs monitor on" end'

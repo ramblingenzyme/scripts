@@ -1,0 +1,4 @@
+#!/bin/sh
+dir="$HOME/.local/state/obs-monitor"
+mkdir -p "$dir"
+exec svlogd -tt "$dir"
