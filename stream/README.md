@@ -7,8 +7,10 @@ Streaming to Kick with two mpv decks on niri's dynamic cast.
 - `start_studio`: opens OBS beside the Kick dashboard and chat in qutebrowser, 75% and 25%, on an empty workspace, and starts `decks listen` for as long as OBS runs
 - `decks/`: the two decks: load, swap live, loop, and `decks listen` for plumbed videos, which can open a deck, and exits once the decks quit, or with `--while PID` once that process does. A deck launched while the other runs opens on its workspace
 - `play [mpv args]`: plays the clipboard, a URL or path, in mpv
-- `cast-audio/`: moves the audio of the window the dynamic cast shows to the `obs-audio` sink, and back when the cast moves on or stops
+- `cast-audio/`: relinks the audio of the window the dynamic cast shows to the `obs-audio` sink, and back when the cast moves on or stops, so you hear it through OBS's monitor
+  - relinks rather than moves streams: EasyEffects moves any stream moved off its sink straight back, but leaves links alone
   - finds the audio by the window's PID; for XWayland windows, most games, rofi asks which stream is theirs
+  - keeps the window's program on air while cast: streams it opens or starts playing later, and ones WirePlumber or EasyEffects relink to their usual sink, as on a track change
   - leaves streams already on `obs-audio`, like the decks', alone
 - `services/cast-audio`: runs `cast-audio` under the per-user runsvdir once niri is up; logs in `~/.local/state/cast-audio`
 - `niri.kdl`: floats the `stream-picker` terminal the launcher opens for `stream`

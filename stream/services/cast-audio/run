@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# When niri exits at logout, so does cast-audio, and runit starts this again to wait for the next
+# session.
+exec 2>&1
+source "$(dirname "$(realpath "$0")")/../../../internal/niri/session.bash"
+exec "$HOME/go/bin/cast-audio"
