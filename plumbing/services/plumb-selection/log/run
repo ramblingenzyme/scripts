@@ -1,0 +1,4 @@
+#!/bin/sh
+dir="$HOME/.local/state/plumb-selection"
+mkdir -p "$dir"
+exec svlogd -tt "$dir"

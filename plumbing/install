@@ -3,3 +3,7 @@
 set -euo pipefail
 mkdir -p ~/lib
 ln -sfn "$(dirname "$(realpath "$0")")/plumbing" ~/lib/plumbing
+
+# A running service keeps executing the binary it started with. Failing means runit isn't
+# supervising it yet, and it'll start on the new binary anyway.
+sv restart ~/n/services/plumb-selection >/dev/null 2>&1 || true

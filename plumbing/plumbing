@@ -29,9 +29,14 @@ plumb start zathura $file
 type is text
 data matches '.+\.(epub|EPUB)'
 arg isfile $0
-plumb start foot epy $file
+plumb start alacritty -e epy $file
 
 type is text
 data matches '.+\.(jpe?g|JPE?G|png|PNG|gif|GIF|webp|WEBP)'
 arg isfile $0
 plumb start feh $file
+
+type is text
+data matches '.+'
+arg isdir $0
+plumb start alacritty --working-directory $dir

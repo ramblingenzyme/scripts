@@ -47,7 +47,7 @@ const (
 )
 
 func main() {
-	log.SetFlags(log.Ltime)
+	log.SetFlags(0) // svlogd timestamps each line
 	switch {
 	case len(os.Args) == 1:
 		daemon()
@@ -157,12 +157,35 @@ func runWatcher(sel selection, reports chan<- report) error {
 func plumbSelection(sel selection) {
 	text, err := exec.Command("wl-paste", slices.Concat(wlPasteFlags[sel], []string{"--no-newline", "--type", "text"})...).Output()
 	if err != nil || len(text) == 0 {
-		log.Printf("%s has no text to plumb", sel)
+		fail(fmt.Sprintf("%s has no text to plumb", sel), "")
 		return
 	}
-	cmd := exec.Command(plumb, "-i")
+	args := []string{"-i"}
+	if dir := focusedDir(); dir != "" {
+		args = append(args, "-w", dir)
+	}
+	cmd := exec.Command(plumb, args...)
 	cmd.Stdin = bytes.NewReader(text)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		log.Printf("plumb %s: %v: %s", sel, err, bytes.TrimSpace(out))
+		fail(fmt.Sprintf("can't plumb %s", sel), fmt.Sprintf("%s\n%v: %s", excerpt(text), err, bytes.TrimSpace(out)))
 	}
+}
+
+// fail logs, and notifies too: the daemon's stderr goes nowhere anyone looks, so without it a
+// keypress that plumbs nothing looks like one that's slow.
+func fail(summary, body string) {
+	log.Printf("%s: %s", summary, body)
+	exec.Command("notify-send", "-a", "plumb-selection", summary, body).Run()
+}
+
+const excerptLen = 80 // runes: about a notification's width
+
+// excerpt is text on one line, cut to excerptLen, so a multi-line selection doesn't fill the
+// notification.
+func excerpt(text []byte) string {
+	r := []rune(strings.Join(strings.Fields(string(text)), " "))
+	if len(r) > excerptLen {
+		return string(r[:excerptLen]) + "…"
+	}
+	return string(r)
 }

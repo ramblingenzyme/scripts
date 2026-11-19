@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# plumb-selection outlives its compositor, restarting its wl-paste watchers forever, so this ends it
+# when the niri it was started for exits; runit then starts this again to wait for the next session.
+exec 2>&1
+source "$(dirname "$(realpath "$0")")/../../../internal/niri/session.bash"
+# niri's environment block only reaches what niri spawns.
+export NAMESPACE=$XDG_RUNTIME_DIR/plan9
+
+"$HOME/go/bin/plumb-selection" &
+daemon=$!
+tail --pid="$niri" -f /dev/null &
+session=$!
+trap 'kill $daemon $session' TERM # sv down or restart
+wait -n $daemon $session
+kill $daemon $session 2>/dev/null
+# Until the daemon is gone it holds its PID file's lock, which the next one would fail to take.
+wait

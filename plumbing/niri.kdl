@@ -6,7 +6,6 @@ environment {
 }
 
 spawn-sh-at-startup "mkdir -p -m 700 $NAMESPACE && /usr/lib/plan9/bin/plumber"
-spawn-at-startup "plumb-selection"
 
 binds {
     Mod+O { spawn "plumb-selection" "send"; }

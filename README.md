@@ -5,7 +5,7 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 | Directory | |
 |---|---|
 | `stream/` | `decks`, two mpv decks swapped on the niri dynamic cast, and the stream launcher scripts. Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf`; `decks listen` queues plumbed videos through a rofi picker |
-| `plumbing/` | plan9port plumber setup: rules, niri binds, and the `plumb-selection` daemon |
+| `plumbing/` | plan9port plumber setup: rules, niri binds, and `services/plumb-selection`, the daemon that picks which selection to plumb |
 | `tablet-mode/` | ThinkPad X13 tablet-mode daemon and its DMS plugin |
 | `homelab/` | clients for homelab services: `magnet` (transmission), `paperless` (paperless-ngx), `adguard` (pause blocking); and `services/ebookfs`, a runit service keeping ebookfs mounted at `~/n/ebookfs`, remounting when it stops answering (logs in `~/.local/state/ebookfs-mount`) |
 | `photos/` | camera cards imported to the NAS on insert (`photo-import`), and darktable's month-at-a-time working copies (`photo-month`) |
@@ -15,7 +15,7 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 `internal/` holds Go packages shared between features:
 
 - `instance`: keeps a daemon to one running copy through a locked PID file in `$XDG_RUNTIME_DIR`, which `<name> send`-style commands and `pkill --logpidfile --pidfile` can signal safely
-- `niri`: asks niri for its windows and dynamic cast, and runs its actions, for `decks` and `cast-audio`
+- `niri`: asks niri for its windows and dynamic cast, and runs its actions, for `decks` and `cast-audio`; `session.bash` gives a runit service the environment of your niri session
 
 ## Install
 

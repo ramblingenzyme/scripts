@@ -20,6 +20,13 @@ func Windows() ([]Window, error) {
 	return windows, JSON("windows", &windows)
 }
 
+// FocusedWindow is nil when nothing has focus.
+func FocusedWindow() (*Window, error) {
+	var w *Window
+	err := JSON("focused-window", &w)
+	return w, err
+}
+
 // CastWindow is the window the dynamic cast shows: 0 if it shows an output or nothing, or nothing
 // captures a cast, since niri only lists casts while something (OBS) captures one.
 func CastWindow() (int64, error) {
