@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Copies a camera card's new photos to the NAS, sorted by month, then ejects the card.
+# Copies a camera card's new photos to the NAS, sorted by month, and leaves the card
+# mounted for browsing.
 #   photo-import MOUNT_PATH
 # photofs serves the card as raw/YYYY-MM, jpg/YYYY-MM and undated/, the NAS's own layout, so one
 # rsync of its tree files everything. photo-card runs this when a card mounts, unwatched, so it
@@ -27,9 +28,8 @@ trap 'fail "line $LINENO: $BASH_COMMAND"' ERR
 # One import at a time, so a second card waits rather than fighting over the port.
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/photo-import.lock"
 flock 9
-# A card mounted twice queues two imports; by the time the second gets here, the first has
-# imported and unmounted it.
-if ! device=$(findmnt -no SOURCE --mountpoint "$card"); then
+# The card may have been unmounted while this waited on the lock.
+if ! findmnt --mountpoint "$card" >/dev/null; then
   echo "no longer mounted; nothing to do"
   exit 0
 fi
@@ -67,12 +67,4 @@ new=$(grep -c '[^/]$' <<<"$new" || true)
 "${sync[@]}" --ignore-existing || fail "rsync to the NAS failed"
 echo "imported $new"
 
-cleanup
-trap - EXIT
-if ! udisksctl unmount -b "$device"; then
-  notify "imported $new photos" "couldn't unmount the card; unmount it before removing"
-  exit
-fi
-# Unmounted is already safe to pull; power-off just stops the reader, and fails on some.
-udisksctl power-off -b "$device" || true
-notify "imported $new photos" "card unmounted, safe to remove"
+notify "imported $new photos" "card still mounted at $card"

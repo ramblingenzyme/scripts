@@ -3,7 +3,7 @@
 Camera cards go to the NAS by themselves, and darktable works on a month at a time pulled back from it.
 
 - `photo-card`: udiskie's event hook, handing any mount with a `DCIM` folder to `photo-import`
-- `photo-import`: copies a card's new photos to the NAS by month through photofs, then ejects the card
+- `photo-import`: copies a card's new photos to the NAS by month through photofs, leaving the card mounted
   - refuses the card on name clashes
   - logs to `~/.local/state/photo-import.log`
 - `photo-month`:
