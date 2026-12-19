@@ -190,6 +190,9 @@ func load(ctx context.Context, deck string, replace bool, videos []string) error
 }
 
 func toMPVTarget(video string) (string, error) {
+	if video == "" { // filepath.Abs would make it the working directory, which mpv plays as a playlist
+		return "", errors.New("empty video path")
+	}
 	if strings.Contains(video, "://") { // web URLs and file:// URIs; mpv decodes both
 		return video, nil
 	}

@@ -122,6 +122,7 @@ func TestLoadAndQueue(t *testing.T) {
 
 	assert(t, strings.Contains(failDecks(t, "queue", "a", "clip4.mp4", "nope.mp4"), "no such file"), "bad path rejected")
 	assert(t, len(names(t, "a")) == 3, "a bad path aborts before anything is queued")
+	assert(t, strings.Contains(failDecks(t, "queue", "a", ""), "empty video path"), "empty path not taken as the working directory")
 
 	t.Setenv("CLIPBOARD", "  \n")
 	assertEqual(t, failDecks(t, "load", "a"), "no text on the clipboard")

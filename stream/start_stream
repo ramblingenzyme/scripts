@@ -3,7 +3,8 @@
 # workspace once OBS captures.
 set -euo pipefail
 
-mapfile -t VIDEOS < "$1"
+# Editing the list can leave blank lines, which aren't videos.
+mapfile -t VIDEOS < <(sed '/^[[:space:]]*$/d' "$1")
 decks load a "${VIDEOS[@]}"
 decks loop a on
 MPV_ID=$(decks window a)
