@@ -24,10 +24,10 @@ case "$*" in
 esac
 `
 
-// The pw-dump fake prints the graph in $PW_GRAPH, which the pw-link fake edits for real; it logs
-// every call. pactl only streams events, from the $PACTL_EVENTS FIFO.
+// The pw-dump fake prints the graph in $PW_GRAPH, or fails and leaves $PW_GRAPH.missed when it isn't
+// there. The pw-link fake edits the graph for real, and logs every call. pactl only streams events, from the $PACTL_EVENTS FIFO.
 const fakePWDump = `#!/bin/sh
-cat "$PW_GRAPH"
+cat "$PW_GRAPH" || { touch "$PW_GRAPH.missed"; exit 1; }
 `
 
 const fakePWLink = `#!/bin/sh
@@ -170,11 +170,25 @@ func TestAudioFollowsTheCast(t *testing.T) {
 		return func() bool { return !slices.ContainsFunc(nodes, func(n int) bool { return playsTo(n) != "speakers" }) }
 	}
 
+	// whilePWDumpFails does what's given with the graph unreadable until cast-audio has tried to read it.
+	whilePWDumpFails := func(do func()) {
+		t.Helper()
+		away := pwGraph + ".away"
+		if err := os.Rename(pwGraph, away); err != nil {
+			t.Fatal(err)
+		}
+		do()
+		waitFor("pw-dump has failed", func() bool { return os.Remove(pwGraph+".missed") == nil })
+		if err := os.Rename(away, pwGraph); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// The full state up front, as the real stream sends it; nothing is cast yet.
 	send(niri, `{"WorkspacesChanged":{"workspaces":[]}}`)
 	send(niri, `{"CastsChanged":{"casts":[]}}`)
 
-	castTo(9)
+	whilePWDumpFails(func() { castTo(9) })
 	waitFor("the browser's audio is on air", on(5))
 	if playsTo(6) != "speakers" {
 		t.Error("another program's audio went on air")
@@ -203,8 +217,10 @@ func TestAudioFollowsTheCast(t *testing.T) {
 		t.Errorf("rofi was shown %q", shown)
 	}
 
-	writeJSON(t, casts, []any{})
-	send(niri, `{"CastStopped":{"stream_id":1}}`)
+	whilePWDumpFails(func() {
+		writeJSON(t, casts, []any{})
+		send(niri, `{"CastStopped":{"stream_id":1}}`)
+	})
 	waitFor("the game's audio is off air once OBS stops", off(6))
 	if playsTo(8) != "obs-audio" {
 		t.Error("the deck's stream left obs-audio")

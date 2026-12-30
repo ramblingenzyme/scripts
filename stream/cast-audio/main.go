@@ -20,9 +20,12 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/ramblingenzyme/scripts/internal/niri"
 )
+
+const retryDelay = time.Second
 
 func main() {
 	log.SetFlags(0) // svlogd timestamps each line
@@ -33,12 +36,18 @@ func main() {
 	go func() { ended <- onCastChange(casts) }()
 	go func() { ended <- onStreamChange(streams) }()
 
+	retry := time.AfterFunc(retryDelay, func() { signal(casts) })
+	retry.Stop() // until something fails
+
 	var air onAir
 	for {
 		var err error
 		select {
 		case <-casts:
-			err = air.follow()
+			// niri won't repeat the event, so without a retry a failure would last until the next cast.
+			if err = air.follow(); err != nil {
+				retry.Reset(retryDelay)
+			}
 		case <-streams:
 			err = air.keepOn()
 		case err = <-ended:
@@ -60,25 +69,25 @@ type onAir struct {
 	from map[int]string
 }
 
-// follow puts on air the window the dynamic cast shows, if that's changed.
+// follow puts on air the window the dynamic cast shows, if that's changed. If the graph can't be
+// read, air still says what's really on air, so calling follow again picks up where it failed.
 func (air *onAir) follow() error {
 	window, err := niri.CastWindow()
 	if err != nil || window == air.window {
 		return err
 	}
-	err = air.takeOff()
-	air.window = window
+	g, err := readGraph()
+	if err != nil {
+		return err
+	}
+	err = air.takeOff(g)
 	if window != 0 {
 		err = errors.Join(err, air.putOn(window))
 	}
 	return err
 }
 
-func (air *onAir) takeOff() error {
-	g, err := readGraph()
-	if err != nil {
-		return err
-	}
+func (air *onAir) takeOff(g *graph) error {
 	var errs []error
 	for node, sink := range air.from {
 		s, ok := g.stream(node)
@@ -95,7 +104,7 @@ func (air *onAir) takeOff() error {
 		}
 		errs = append(errs, g.route(s, sink))
 	}
-	air.pid, air.from = 0, nil
+	*air = onAir{}
 	return errors.Join(errs...)
 }
 
@@ -104,6 +113,7 @@ func (air *onAir) putOn(window int64) error {
 	if err != nil {
 		return err
 	}
+	air.window = window // before asking: a window answered with "no audio" shouldn't be asked about again
 	pid, err := windowsProcess(window, g.streams)
 	if err != nil || pid == 0 {
 		return err
