@@ -4,7 +4,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -20,7 +19,6 @@ import (
 const (
 	deviceName = "Intel HID switches"
 	display    = "eDP-1"
-	stateFile  = "/tmp/tablet-mode-state.json"
 
 	evSwitch     uint16 = 5
 	swTabletMode uint16 = 1
@@ -36,15 +34,16 @@ type inputEvent struct {
 }
 
 var (
-	inTabletMode  bool
-	rotLocked     bool
-	lastRotLocked bool
-	rot8Proc      *exec.Cmd
-	squeekProc    *exec.Cmd
+	stateFile = "/tmp/tablet-mode-state.json"
+
+	inTabletMode bool
+	rotLocked    bool // kept while out of tablet mode, for the next time it's entered
+	rot8         *child
+	squeekboard  *child
 )
 
 func writeState() {
-	data, _ := json.Marshal(map[string]bool{"tablet": inTabletMode, "locked": rotLocked})
+	data, _ := json.Marshal(map[string]bool{"tablet": inTabletMode, "locked": inTabletMode && rotLocked})
 	tmp, err := os.CreateTemp(filepath.Dir(stateFile), "*.tmp")
 	if err != nil {
 		log.Printf("writeState: %v", err)
@@ -60,18 +59,45 @@ func killExisting() {
 	exec.Command("pkill", "-x", "rot8").Run()
 }
 
-func cleanup() {
-	stop(&rot8Proc)
-	stop(&squeekProc)
+// child is a program reaped by a single goroutine as soon as it exits, whether stopped or on its own.
+type child struct {
+	process *os.Process
+	exited  chan struct{}
 }
 
-func stop(proc **exec.Cmd) {
-	if *proc == nil {
+// start returns nil if the program can't start.
+func start(cmd *exec.Cmd) *child {
+	log.Printf("starting %s", cmd.Args[0])
+	if err := cmd.Start(); err != nil {
+		log.Printf("%s: %v", cmd.Args[0], err)
+		return nil
+	}
+	c := &child{cmd.Process, make(chan struct{})}
+	go func() {
+		cmd.Wait()
+		close(c.exited)
+	}()
+	return c
+}
+
+func (c *child) alive() bool {
+	if c == nil {
+		return false
+	}
+	select {
+	case <-c.exited:
+		return false
+	default:
+		return true
+	}
+}
+
+func (c *child) stop() {
+	if c == nil {
 		return
 	}
-	(*proc).Process.Signal(syscall.SIGTERM)
-	(*proc).Wait()
-	*proc = nil
+	c.process.Signal(syscall.SIGTERM)
+	<-c.exited
 }
 
 func run(name string, args ...string) {
@@ -79,43 +105,20 @@ func run(name string, args ...string) {
 }
 
 func setRot8(enabled bool) {
-	stop(&rot8Proc)
-	if !enabled {
-		return
+	rot8.stop()
+	rot8 = nil
+	if enabled {
+		rot8 = start(exec.Command("rot8", "--sleep", "1000", "--display", display, "--invert-y", "--threshold", "0.8"))
 	}
-	log.Println("starting rot8")
-	cmd := exec.Command("rot8", "--sleep", "1000", "--display", display, "--invert-y", "--threshold", "0.8")
-	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
-		log.Printf("rot8: %v", err)
-		return
-	}
-	rot8Proc = cmd
-}
-
-func procAlive(cmd *exec.Cmd) bool {
-	if cmd == nil || cmd.Process == nil {
-		return false
-	}
-	return cmd.Process.Signal(syscall.Signal(0)) == nil
 }
 
 func ensureSqueekboard() {
-	if procAlive(squeekProc) {
+	if squeekboard.alive() {
 		return
 	}
-	log.Println("launching squeekboard")
 	cmd := exec.Command("squeekboard")
 	cmd.Env = append(os.Environ(), "GTK_THEME=Adwaita:dark")
-	cmd.Stdout = io.Discard
-	cmd.Stderr = io.Discard
-	if err := cmd.Start(); err != nil {
-		log.Printf("squeekboard: %v", err)
-		return
-	}
-	squeekProc = cmd
-	go cmd.Wait() // reap so procAlive works correctly after exit
+	squeekboard = start(cmd)
 }
 
 func gsettingsKeyboard(on bool) {
@@ -125,7 +128,6 @@ func gsettingsKeyboard(on bool) {
 func enterTabletMode() {
 	log.Println("entering tablet mode")
 	inTabletMode = true
-	rotLocked = lastRotLocked
 	setRot8(!rotLocked)
 	ensureSqueekboard()
 	gsettingsKeyboard(true)
@@ -135,13 +137,22 @@ func enterTabletMode() {
 
 func exitTabletMode() {
 	log.Println("exiting tablet mode")
-	lastRotLocked = rotLocked
 	inTabletMode = false
-	rotLocked = false
 	setRot8(false)
 	gsettingsKeyboard(false)
 	run("niri", "msg", "output", display, "transform", "normal")
 	run("dms", "ipc", "outputs", "setProfile", "laptop")
+	writeState()
+}
+
+func toggleRotationLock() {
+	if !inTabletMode {
+		log.Println("rotation lock toggled outside tablet mode, ignoring")
+		return
+	}
+	rotLocked = !rotLocked
+	log.Printf("rotation %s", map[bool]string{true: "locked", false: "unlocked"}[rotLocked])
+	setRot8(!rotLocked)
 	writeState()
 }
 
@@ -164,19 +175,8 @@ func findDevice(name string) (string, error) {
 	return "", fmt.Errorf("device %q not found", name)
 }
 
-type eventKind int
-
-const (
-	evTablet eventKind = iota
-	evToggle
-)
-
-type event struct {
-	kind  eventKind
-	value bool // only meaningful for evTablet
-}
-
-func readEvents(ch chan<- event) error {
+// readSwitch sends whether the tablet-mode switch is on, each time it changes.
+func readSwitch(changes chan<- bool) error {
 	path, err := findDevice(deviceName)
 	if err != nil {
 		return err
@@ -194,7 +194,7 @@ func readEvents(ch chan<- event) error {
 			return fmt.Errorf("read: %w", err)
 		}
 		if ev.Type == evSwitch && ev.Code == swTabletMode {
-			ch <- event{kind: evTablet, value: ev.Value != 0}
+			changes <- ev.Value != 0
 		}
 	}
 }
@@ -208,48 +208,34 @@ func main() {
 	killExisting()
 	writeState()
 
-	events := make(chan event, 8)
-
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, syscall.SIGUSR1, syscall.SIGTERM, syscall.SIGINT)
-	go func() {
-		for sig := range sigs {
-			switch sig {
-			case syscall.SIGUSR1:
-				events <- event{kind: evToggle}
-			default:
-				cleanup()
-				os.Exit(0)
-			}
-		}
-	}()
 
+	switchChanges := make(chan bool)
 	go func() {
 		for {
-			if err := readEvents(events); err != nil {
+			if err := readSwitch(switchChanges); err != nil {
 				log.Printf("reader: %v, restarting in 2s", err)
 			}
 			time.Sleep(2 * time.Second)
 		}
 	}()
 
-	for ev := range events {
-		switch ev.kind {
-		case evTablet:
-			if ev.value {
+	for {
+		select {
+		case on := <-switchChanges:
+			if on {
 				enterTabletMode()
 			} else {
 				exitTabletMode()
 			}
-		case evToggle:
-			if !inTabletMode {
-				log.Println("rotation lock toggled outside tablet mode, ignoring")
-				continue
+		case sig := <-sigs:
+			if sig != syscall.SIGUSR1 {
+				rot8.stop()
+				squeekboard.stop()
+				return
 			}
-			rotLocked = !rotLocked
-			log.Printf("rotation %s", map[bool]string{true: "locked", false: "unlocked"}[rotLocked])
-			setRot8(!rotLocked)
-			writeState()
+			toggleRotationLock()
 		}
 	}
 }
