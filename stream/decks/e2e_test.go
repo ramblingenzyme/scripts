@@ -31,6 +31,7 @@ import (
 
 const fakeNiri = `#!/bin/sh
 echo "$*" >> "$NIRI_LOG"
+[ -z "$NIRI_BROKEN" ] || exit 1
 case "$*" in
 *set-dynamic-cast-window*)
   printf '{"Window": {"id": %s}}' "$5" > "$NIRI_CAST" ;;
@@ -350,6 +351,9 @@ func TestWindowAndStatus(t *testing.T) {
 	runDecks(t, "load", "a", video("clip1.mp4"))
 	assertEqual(t, strings.TrimSpace(runDecks(t, "window", "a")), "1")
 	assert(t, strings.Contains(niriCalls(t), "fullscreen-window --id 1"), "launched decks go fullscreen")
+	t.Setenv("NIRI_BROKEN", "1")
+	assert(t, strings.Contains(failDecks(t, "window", "a"), "niri msg"), "niri failing isn't reported as no window")
+	t.Setenv("NIRI_BROKEN", "")
 	runDecks(t, "live", "a")
 	status := lines(runDecks(t))
 	assert(t, strings.HasPrefix(status[0], "a LIVE"), status[0])

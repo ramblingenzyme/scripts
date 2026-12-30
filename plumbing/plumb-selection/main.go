@@ -40,6 +40,7 @@ var (
 func (s selection) String() string { return selectionNames[s] }
 
 const (
+	name  = "plumb-selection" // send finds the daemon by it
 	plumb = "/usr/lib/plan9/bin/plumb"
 	// A changed-while-down selection is caught by the hash comparison, so the delay only has to
 	// stop a wl-paste that can't start (no compositor yet) from spinning.
@@ -60,7 +61,7 @@ func main() {
 }
 
 func daemon() {
-	if err := instance.Lock("plumb-selection"); err != nil {
+	if err := instance.Lock(name); err != nil {
 		log.Fatal(err)
 	}
 
@@ -86,7 +87,7 @@ func daemon() {
 }
 
 func send() {
-	if err := instance.Signal("plumb-selection", syscall.SIGUSR1); err != nil {
+	if err := instance.Signal(name, syscall.SIGUSR1); err != nil {
 		log.Fatalf("daemon: %v", err)
 	}
 }
@@ -176,29 +177,20 @@ func plumbSelection(sel selection) {
 // keypress that plumbs nothing looks like one that's slow.
 func fail(summary, body string) {
 	log.Printf("%s: %s", summary, body)
-	exec.Command("notify-send", "-a", "plumb-selection", summary, body).Run()
+	exec.Command("notify-send", "-a", name, summary, body).Run()
 }
-
-const excerptLen = 80 // runes: about a notification's width
 
 // expandTilde resolves a leading ~ to $HOME. The plumber's path resolver (absolute() in match.c)
 // only recognizes / as the start of an absolute path, so ~/... becomes <wdir>/~/... and stat fails.
 func expandTilde(path []byte) []byte {
 	home := os.Getenv("HOME")
-	if home == "" {
-		return path
-	}
-	if len(path) == 1 && path[0] == '~' {
-		return []byte(home)
-	}
-	if len(path) > 1 && path[0] == '~' && path[1] == '/' {
-		b := make([]byte, 0, len(home)+len(path)-1)
-		b = append(b, home...)
-		b = append(b, path[1:]...)
-		return b
+	if home != "" && (string(path) == "~" || bytes.HasPrefix(path, []byte("~/"))) {
+		return append([]byte(home), path[1:]...)
 	}
 	return path
 }
+
+const excerptLen = 80 // runes: about a notification's width
 
 // excerpt is text on one line, cut to excerptLen, so a multi-line selection doesn't fill the
 // notification.

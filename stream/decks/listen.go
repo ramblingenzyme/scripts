@@ -58,7 +58,9 @@ func listen(ctx context.Context, done func() bool) error {
 		if err != nil {
 			break
 		}
-		queuePlumbed(ctx, video)
+		if err := queuePlumbed(ctx, video); err != nil {
+			notify("decks: queue failed", err.Error())
+		}
 	}
 	err = read.Wait()
 	if errors.Is(context.Cause(ctx), finished) {
@@ -90,11 +92,10 @@ func exited(pid int) func() bool {
 }
 
 // queuePlumbed asks which deck gets the video, with a rofi picker that preselects the likely one.
-func queuePlumbed(ctx context.Context, video string) {
+func queuePlumbed(ctx context.Context, video string) error {
 	onAir, err := liveDeck()
 	if err != nil {
-		notify("decks: queue failed", err.Error())
-		return
+		return err
 	}
 	// Suggest the off-air deck only once it's open: with one deck in use, append to the live one rather
 	// than launching a second. Before the first `decks live`, a is the deck start_stream puts on air.
@@ -110,23 +111,22 @@ func queuePlumbed(ctx context.Context, video string) {
 
 	picked, err := pick(ctx, video, labels)
 	if errors.Is(err, errCancelled) {
-		return
+		return nil
 	}
 	if err != nil {
-		notify("decks: queue failed", err.Error())
-		return
+		return err
 	}
 	if choices[picked] == "mpv" {
 		openInMPV(video)
-		return
+		return nil
 	}
 	deck := choices[picked]
 	if err := load(ctx, deck, false, []string{video}); err != nil {
-		notify("decks: queue failed", err.Error())
-		return
+		return err
 	}
 	count, _ := get[int](deck, "playlist-count")
 	notify(fmt.Sprintf("queued on %s (%d in playlist)", deck, count), video)
+	return nil
 }
 
 func choiceLabel(choice, onAir string) string {

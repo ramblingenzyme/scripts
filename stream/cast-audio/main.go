@@ -165,17 +165,14 @@ func windowsProcess(window int64, streams []stream) (int, error) {
 			offAir = append(offAir, s)
 		}
 	}
-	picked, ok, err := ask(offAir)
-	if err != nil || !ok {
-		return 0, err
-	}
-	return picked.PID, nil
+	return ask(offAir)
 }
 
-// ask has rofi pick which stream is the cast window's; "no audio" and Escape pick none.
-func ask(streams []stream) (stream, bool, error) {
+// ask has rofi pick which stream is the cast window's and returns its PID; "no audio" and Escape
+// are 0.
+func ask(streams []stream) (int, error) {
 	if len(streams) == 0 {
-		return stream{}, false, nil
+		return 0, nil
 	}
 	labels := make([]string, len(streams))
 	for i, s := range streams {
@@ -187,19 +184,19 @@ func ask(streams []stream) (stream, bool, error) {
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return stream{}, false, nil
+		return 0, nil
 	}
 	if err != nil {
-		return stream{}, false, fmt.Errorf("rofi: %w", err)
+		return 0, fmt.Errorf("rofi: %w", err)
 	}
 	index, err := strconv.Atoi(strings.TrimSpace(string(out)))
 	if err != nil || index < 0 || index > len(streams) {
-		return stream{}, false, fmt.Errorf("rofi: unexpected choice %q", out)
+		return 0, fmt.Errorf("rofi: unexpected choice %q", out)
 	}
 	if index == len(streams) {
-		return stream{}, false, nil
+		return 0, nil
 	}
-	return streams[index], true, nil
+	return streams[index].PID, nil
 }
 
 // watch signals changed for each line of the command's output that match accepts, until the

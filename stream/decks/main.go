@@ -130,9 +130,9 @@ func run(ctx context.Context, args []string) error {
 	case command == "live" && len(rest) == 0:
 		return live(ctx, deck, true)
 	case command == "window" && len(rest) == 0:
-		window, found, err := deckWindow(deck)
-		if err != nil || !found {
-			return fmt.Errorf("deck %s has no window", deck)
+		window, err := requireDeckWindow(deck)
+		if err != nil {
+			return err
 		}
 		fmt.Println(window.ID)
 		return nil
@@ -358,9 +358,9 @@ func live(ctx context.Context, deck string, rewind bool) (err error) {
 		return err
 	}
 	fading := onAir != deck
-	out := ""
-	if fading && onAir == other && isRunning(other) {
-		out = other
+	out := onAir
+	if !fading {
+		out = ""
 	}
 	volumes := map[string]float64{}
 	for _, d := range []string{deck, out} {
@@ -392,12 +392,9 @@ func live(ctx context.Context, deck string, rewind bool) (err error) {
 			return err
 		}
 	}
-	window, found, err := deckWindow(deck)
+	window, err := requireDeckWindow(deck)
 	if err != nil {
 		return err
-	}
-	if !found {
-		return fmt.Errorf("deck %s has no window", deck)
 	}
 	if err := niri.Action("set-dynamic-cast-window", "--id", strconv.FormatInt(window.ID, 10)); err != nil {
 		return err
@@ -606,6 +603,17 @@ func deckWindow(deck string) (niri.Window, bool, error) {
 		}
 	}
 	return niri.Window{}, false, nil
+}
+
+func requireDeckWindow(deck string) (niri.Window, error) {
+	if !isRunning(deck) {
+		return niri.Window{}, fmt.Errorf("deck %s has no window; it isn't running", deck)
+	}
+	window, found, err := deckWindow(deck)
+	if err == nil && !found {
+		err = fmt.Errorf("deck %s has no window", deck)
+	}
+	return window, err
 }
 
 // joinOtherDeck moves a newly launched deck's window to the other deck's workspace. A deck opens
