@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# mount-9p ADDR MOUNTPOINT PROBE: keeps a 9P server mounted, for the runit services here. 9pfuse
+# backgrounds itself, so this stays in the foreground checking PROBE, a file on the server, can be
+# read, and exits once it can't; runit then runs it again, which remounts. A dead mount would
+# otherwise fail every access with "Transport endpoint is not connected" until someone remounted it
+# by hand.
+set -euo pipefail
+PATH=/usr/lib/plan9/bin:$PATH
+addr=$1 mnt=$2 probe=$3
+
+mkdir -p "$mnt"
+# Lazy, since a hung mount can't be unmounted outright; it detaches now and goes once unused.
+unmount() { ! findmnt --mountpoint "$mnt" >/dev/null || fusermount -uz "$mnt"; }
+# A mount left by a dead 9pfuse, or one made by hand, would make 9pfuse refuse the mount point.
+unmount
+# sv down; the 9pfuse is detached, so stopping this alone would leave its mount behind.
+trap 'unmount; exit' TERM
+
+if ! 9pfuse "$addr" "$mnt"; then
+  echo "couldn't mount $addr"
+  # runit restarts after a second; while the homelab is down, try twice a minute, not every second.
+  sleep 30
+  exit 1
+fi
+echo "mounted $addr"
+
+# Backgrounded so TERM is handled straight away, not after the sleep.
+while timeout -k 5 10 cat "$mnt/$probe" >/dev/null; do
+  sleep 30 &
+  wait $!
+done
+echo "stopped answering; remounting"
+unmount
+exit 1

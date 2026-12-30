@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Keeps homefs mounted at ~/n/home, under the per-user runsvdir.
+exec 2>&1
+services=$(dirname "$(realpath "$0")")/..
+source "$services/../config" 2>/dev/null || true
+exec "$services/mount-9p" "${HOMEFS_ADDR:?set HOMEFS_ADDR in homelab/config}" ~/n/home connected
