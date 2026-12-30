@@ -1,0 +1,12 @@
+{
+  "id": "officeLight",
+  "name": "Office Light",
+  "description": "Office light control through homefs",
+  "version": "1.0.0",
+  "author": "ramb",
+  "type": "widget",
+  "icon": "lightbulb",
+  "component": "./OfficeLight.qml",
+  "settings": "./OfficeLightSettings.qml",
+  "permissions": ["settings_read", "settings_write"]
+}

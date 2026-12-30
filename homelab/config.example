@@ -4,3 +4,5 @@ PAPERLESS_URL=https://paperless.example.com
 ADGUARD_URL=https://adguard.example.com
 # ebookfs, as 9pfuse dials it, for the services/ebookfs mount.
 EBOOKFS_ADDR=tcp!ebookfs.example!5640
+# homefs, likewise, for the services/homefs mount.
+HOMEFS_ADDR=tcp!homefs.example!5640

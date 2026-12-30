@@ -7,7 +7,7 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 | `stream/` | `decks`, two mpv decks swapped on the niri dynamic cast, and the stream launcher scripts. Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf`; `decks listen` queues plumbed videos through a rofi picker |
 | `plumbing/` | plan9port plumber setup: rules, niri binds, and `services/plumb-selection`, the daemon that picks which selection to plumb |
 | `tablet-mode/` | ThinkPad X13 tablet-mode daemon and its DMS plugin |
-| `homelab/` | clients for homelab services: `magnet` (transmission), `paperless` (paperless-ngx), `adguard` (pause blocking); and `services/ebookfs`, a runit service keeping ebookfs mounted at `~/n/ebookfs`, remounting when it stops answering (logs in `~/.local/state/ebookfs-mount`) |
+| `homelab/` | clients for homelab services: `magnet` (transmission), `paperless` (paperless-ngx), `adguard` (pause blocking); and `services/ebookfs` and `services/homefs`, runit services keeping those mounted at `~/n/ebookfs` and `~/n/home`, remounting when they stop answering (logs in `~/.local/state/ebookfs-mount` and `homefs-mount`); and `officeLight`, a DMS bar icon for the office light |
 | `photos/` | camera cards imported to the NAS on insert (`photo-import`), and darktable's month-at-a-time working copies (`photo-month`) |
 | `notes/` | `note`, which edits or starts a note in `~/usr/notes` by name, or starts one with `--new` (`--focus` opens nvim in its F10 writing mode), and the float rule for the launcher's note terminal |
 | `launcher/` | `actions`, a rofi menu (Mod+Ctrl+Space) of the hand-run actions above |
@@ -37,7 +37,15 @@ The `homelab/` scripts need their service URLs and some credentials, none of whi
 cp homelab/config.example homelab/config
 ```
 
-`EBOOKFS_ADDR` there is the 9P address the ebookfs service mounts.
+`EBOOKFS_ADDR` and `HOMEFS_ADDR` there are the 9P addresses the ebookfs and homefs services mount.
+
+**The office light** icon follows homefs's web address (its `HOMEFS_WEB`) and writes to its 9P address as `dms`, so its changes are `by=dms`. Both go in the plugin's own settings, the 9P one written like `HOMEFS_ADDR`. Link the plugin, then in DMS Settings → Plugins scan for it, turn it on and fill in the addresses, and add Office Light to the bar's widgets:
+
+```sh
+ln -s ~/src/scripts/homelab/officeLight ~/.config/DankMaterialShell/plugins/officeLight
+```
+
+Left click opens on/off, brightness and warmth; right click toggles the light.
 
 **The NAS** for `photo-month` and `photo-import` is in `photos/config`, also ignored. It needs key-based ssh to the NAS, with rsync enabled there:
 
