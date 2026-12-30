@@ -1,6 +1,30 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
+
+func TestExpandTilde(t *testing.T) {
+	os.Setenv("HOME", "/home/tester")
+	defer os.Unsetenv("HOME")
+	tests := []struct {
+		in, want string
+	}{
+		{"~/src/foo.go", "/home/tester/src/foo.go"},
+		{"~", "/home/tester"},
+		{"/abs/path", "/abs/path"},
+		{"relative", "relative"},
+		{"~user/x", "~user/x"},
+		{"a~b", "a~b"},
+	}
+	for _, tt := range tests {
+		got := string(expandTilde([]byte(tt.in)))
+		if got != tt.want {
+			t.Errorf("expandTilde(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
 
 func TestTrackerPicksNewestSelection(t *testing.T) {
 	data := func(sel selection, fresh bool, hash string) report {

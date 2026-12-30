@@ -38,5 +38,10 @@ plumb start feh $file
 
 type is text
 data matches '.+'
+arg isfile $0
+plumb start alacritty -e nvim $file
+
+type is text
+data matches '.+'
 arg isdir $0
 plumb start alacritty --working-directory $dir

@@ -160,6 +160,7 @@ func plumbSelection(sel selection) {
 		fail(fmt.Sprintf("%s has no text to plumb", sel), "")
 		return
 	}
+	text = expandTilde(text)
 	args := []string{"-i"}
 	if dir := focusedDir(); dir != "" {
 		args = append(args, "-w", dir)
@@ -179,6 +180,25 @@ func fail(summary, body string) {
 }
 
 const excerptLen = 80 // runes: about a notification's width
+
+// expandTilde resolves a leading ~ to $HOME. The plumber's path resolver (absolute() in match.c)
+// only recognizes / as the start of an absolute path, so ~/... becomes <wdir>/~/... and stat fails.
+func expandTilde(path []byte) []byte {
+	home := os.Getenv("HOME")
+	if home == "" {
+		return path
+	}
+	if len(path) == 1 && path[0] == '~' {
+		return []byte(home)
+	}
+	if len(path) > 1 && path[0] == '~' && path[1] == '/' {
+		b := make([]byte, 0, len(home)+len(path)-1)
+		b = append(b, home...)
+		b = append(b, path[1:]...)
+		return b
+	}
+	return path
+}
 
 // excerpt is text on one line, cut to excerptLen, so a multi-line selection doesn't fill the
 // notification.
