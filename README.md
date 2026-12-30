@@ -16,6 +16,7 @@ Tools that only make sense on my machine, one directory per feature. Each direct
 
 - `instance`: keeps a daemon to one running copy through a locked PID file in `$XDG_RUNTIME_DIR`, which `<name> send`-style commands and `pkill --logpidfile --pidfile` can signal safely
 - `niri`: asks niri for its windows and dynamic cast, and runs its actions, for `decks` and `cast-audio`; `session.bash` gives a runit service the environment of your niri session
+- `rofi`: asks you to pick from a list, in rofi
 
 ## Install
 

@@ -13,16 +13,16 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"log"
 	"os/exec"
-	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/ramblingenzyme/scripts/internal/niri"
+	"github.com/ramblingenzyme/scripts/internal/rofi"
 )
 
 const retryDelay = time.Second
@@ -178,23 +178,13 @@ func ask(streams []stream) (int, error) {
 	for i, s := range streams {
 		labels[i] = s.String()
 	}
-	cmd := exec.Command("rofi", "-dmenu", "-no-custom", "-format", "i", "-p", "cast audio",
-		"-mesg", "which of these is the cast window's?")
-	cmd.Stdin = strings.NewReader(strings.Join(append(labels, "no audio"), "\n"))
-	out, err := cmd.Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+	index, err := rofi.Pick(context.Background(), "cast audio", "which of these is the cast window's?",
+		append(labels, "no audio"))
+	if errors.Is(err, rofi.ErrCancelled) || (err == nil && index == len(streams)) {
 		return 0, nil
 	}
 	if err != nil {
-		return 0, fmt.Errorf("rofi: %w", err)
-	}
-	index, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil || index < 0 || index > len(streams) {
-		return 0, fmt.Errorf("rofi: unexpected choice %q", out)
-	}
-	if index == len(streams) {
-		return 0, nil
+		return 0, err
 	}
 	return streams[index].PID, nil
 }

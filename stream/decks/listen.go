@@ -6,16 +6,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"os"
 	"os/exec"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
 	"github.com/ramblingenzyme/scripts/internal/instance"
+	"github.com/ramblingenzyme/scripts/internal/rofi"
 )
 
 const deckPollInterval = 2 * time.Second
@@ -109,8 +108,8 @@ func queuePlumbed(ctx context.Context, video string) error {
 		labels[i] = choiceLabel(choice, onAir)
 	}
 
-	picked, err := pick(ctx, video, labels)
-	if errors.Is(err, errCancelled) {
+	picked, err := rofi.Pick(ctx, "queue", video, labels)
+	if errors.Is(err, rofi.ErrCancelled) {
 		return nil
 	}
 	if err != nil {
@@ -142,30 +141,6 @@ func choiceLabel(choice, onAir string) string {
 	}
 	count, _ := get[int](choice, "playlist-count")
 	return fmt.Sprintf("%s · %s · %d in playlist", choice, state, count)
-}
-
-var errCancelled = errors.New("cancelled")
-
-// pick shows labels in rofi under message and returns the index chosen; Escape is errCancelled.
-func pick(ctx context.Context, message string, labels []string) (int, error) {
-	// -mesg takes Pango markup, and URLs carry & that would break it.
-	cmd := exec.CommandContext(ctx, "rofi", "-dmenu", "-no-custom", "-format", "i", "-p", "queue",
-		"-mesg", html.EscapeString(message))
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGTERM} // no picker left open by a killed listener
-	cmd.Stdin = strings.NewReader(strings.Join(labels, "\n"))
-	out, err := cmd.Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
-		return 0, errCancelled
-	}
-	if err != nil {
-		return 0, fmt.Errorf("rofi: %w", err)
-	}
-	index, err := strconv.Atoi(strings.TrimSpace(string(out)))
-	if err != nil || index < 0 || index >= len(labels) {
-		return 0, fmt.Errorf("rofi: unexpected choice %q", out)
-	}
-	return index, nil
 }
 
 // openInMPV does what the plumbing rule's fallback would have, had no listener held the port.
