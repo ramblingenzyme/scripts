@@ -78,6 +78,7 @@ menu_deck() {
   entry "go live" report decks live "$deck"
   entry "load clipboard" report decks load "$deck"
   entry "queue clipboard" report decks queue "$deck"
+  entry "load past stream…" menu lists "$deck"
   entry next report decks next "$deck"
   entry previous report decks prev "$deck"
   entry "jump to…" menu playlist jump "$deck"
@@ -85,6 +86,23 @@ menu_deck() {
   entry "clear queue" report decks clear "$deck"
   entry "loop on" report decks loop "$deck" on
   entry "loop off" report decks loop "$deck" off
+}
+
+# The lists stream has left in /tmp, newest first. Its mktemp name has exactly four random
+# characters, which keeps out its stream-subs- and stream-session- files.
+menu_lists() {
+  local deck=$1 lists list first
+  header "load deck $deck" "menu deck $deck"
+  lists=$(grep -l '[^[:space:]]' /tmp/stream-????.txt 2>/dev/null | xargs -r ls -t) || true
+  if [[ -z $lists ]]; then
+    printf '\0message\x1fno past streams in /tmp\n'
+    return
+  fi
+  while read -r list; do
+    first=$(grep -m1 '[^[:space:]]' "$list")
+    entry "$(date -r "$list" '+%a %d %b %H:%M') · $(grep -c '[^[:space:]]' "$list") videos · ${first##*/}" \
+      report load_list "$deck" "$list"
+  done <<<"$lists"
 }
 
 # The deck's playlist from decks status, whose entries are indented under each deck's line as

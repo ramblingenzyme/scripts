@@ -1,0 +1,12 @@
+#!/bin/bash
+# Loads DECK with the videos in FILE, one per line, paused and looping; starts the deck if it isn't
+# running.
+#   load_list DECK FILE
+set -euo pipefail
+
+# Editing the list can leave blank lines, which aren't videos.
+mapfile -t VIDEOS < <(sed '/^[[:space:]]*$/d' "$2")
+# With no videos, decks load would read the clipboard instead.
+[[ ${#VIDEOS[@]} -gt 0 ]] || { echo "no videos in $2" >&2; exit 1; }
+decks load "$1" "${VIDEOS[@]}"
+decks loop "$1" on
