@@ -120,11 +120,14 @@ func queuePlumbed(ctx context.Context, video string) error {
 		return nil
 	}
 	deck := choices[picked]
-	if err := load(ctx, deck, false, []string{video}); err != nil {
+	if _, err := load(ctx, deck, false, []string{video}); err != nil {
 		return err
 	}
 	count, _ := get[int](deck, "playlist-count")
-	notify(fmt.Sprintf("queued on %s (%d in playlist)", deck, count), video)
+	go func() { // the lookup takes seconds, and the next video's picker shouldn't wait for it
+		title, _ := fetchTitle(ctx, deck, video)
+		notify(fmt.Sprintf("queued on %s (%d in playlist)", deck, count), cmp.Or(title, video))
+	}()
 	return nil
 }
 

@@ -6,8 +6,8 @@ package main
 // it and its exit codes are tested too. The tests watch the decks through mpv's IPC with decks'
 // own client (mpv.go), but never call decks' commands directly.
 //
-// Safe to run while live: decks get their own runtime dir and plumber namespace, and niri, wl-paste, notify-send, rofi
-// and mpv are fakes on PATH (the mpv fake runs the real one without video or audio output), so the
+// Safe to run while live: decks get their own runtime dir and plumber namespace, and niri, wl-paste, notify-send, rofi,
+// yt-dlp and mpv are fakes on PATH (the mpv fake runs the real one without video or audio output), so the
 // real cast, clipboard and plumber are never touched. Needs mpv, ffmpeg and plan9port; skipped
 // with -short.
 
@@ -71,6 +71,13 @@ pick=$(head -n 1 "$ROFI_PICKS")
 sed -i 1d "$ROFI_PICKS"
 [ -n "$pick" ] || exit 1
 echo "$pick"
+`
+
+// The yt-dlp fake names a video after its URL, and fails for one containing "broken".
+const fakeYtDlp = `#!/bin/sh
+for url; do :; done
+case "$url" in *broken*) exit 1 ;; esac
+echo "Title of $url"
 `
 
 const plan9 = "/usr/lib/plan9/bin/"
@@ -345,6 +352,20 @@ func TestTitles(t *testing.T) {
 	waitUntil(t, func() bool { return title(t, "a") == "deck a" })
 }
 
+func TestWebTitles(t *testing.T) {
+	fresh(t)
+	const link, broken = "https://example.invalid/watch?v=1&t=2", "https://example.invalid/broken"
+	runDecks(t, "load", "a", video("clip1.mp4"), broken, link) // exits 0 despite the failed lookup
+	status := runDecks(t)
+	assert(t, strings.Contains(status, "3. Title of "+link), status)
+	assert(t, strings.Contains(status, "2. "+broken), status)
+
+	const plumbed = "https://example.invalid/plumbed"
+	startListening(t, nil, "0")
+	plumbVideo(t, plumbed)
+	waitUntil(t, func() bool { return strings.Contains(runDecks(t), "4. Title of "+plumbed) })
+}
+
 func TestWindowAndStatus(t *testing.T) {
 	fresh(t)
 	assert(t, strings.Contains(failDecks(t, "window", "b"), "has no window"), "no deck, no window")
@@ -501,6 +522,7 @@ func setup(scratch string) error {
 	}
 	for name, body := range map[string]string{
 		"niri": fakeNiri, "wl-paste": fakeWlPaste, "notify-send": "#!/bin/sh\n", "mpv": fmt.Sprintf(fakeMPV, realMPV), "rofi": fakeRofi,
+		"yt-dlp": fakeYtDlp,
 	} {
 		if err := os.WriteFile(filepath.Join(fakes, name), []byte(body), 0o755); err != nil {
 			return err

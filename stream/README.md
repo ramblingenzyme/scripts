@@ -6,7 +6,7 @@ Streaming to Kick with two mpv decks on niri's dynamic cast.
 - `start_stream FILE`: loads deck a, runs `start_studio`, then puts deck a on the next empty workspace, and live once OBS captures
 - `load_list DECK FILE`: loads a deck with a list's videos, paused and looping, starting the deck if needed; the launcher's deck menus run it on the lists `stream` leaves in `/tmp`
 - `start_studio`: opens OBS beside the Kick dashboard and chat in qutebrowser, 75% and 25%, on an empty workspace, and starts `decks listen` for as long as OBS runs
-- `decks/`: the two decks: load, swap live, loop, and `decks listen` for plumbed videos, which can open a deck, and exits once the decks quit, or with `--while PID` once that process does. A deck launched while the other runs opens on its workspace
+- `decks/`: the two decks: load, swap live, loop, `decks status` with web videos' titles, looked up with yt-dlp as they're queued, and `decks listen` for plumbed videos, which can open a deck, and exits once the decks quit, or with `--while PID` once that process does. A deck launched while the other runs opens on its workspace
 - `play [mpv args]`: plays the clipboard, a URL or path, in mpv
 - `cast-audio/`: relinks the audio of the window the dynamic cast shows to the `obs-audio` sink, and back when the cast moves on or stops, so you hear it through OBS's monitor
   - relinks rather than moves streams: EasyEffects moves any stream moved off its sink straight back, but leaves links alone

@@ -106,9 +106,9 @@ func run(ctx context.Context, args []string) error {
 	command, deck, rest := args[0], args[1], args[2:]
 	switch {
 	case command == "load":
-		return load(ctx, deck, true, rest)
+		return loadTitled(ctx, deck, true, rest)
 	case command == "queue":
-		return load(ctx, deck, false, rest)
+		return loadTitled(ctx, deck, false, rest)
 	case command == "clear" && len(rest) == 0:
 		return do(deck, "playlist-clear")
 	case command == "loop" && len(rest) == 1 && (rest[0] == "on" || rest[0] == "off"):
@@ -142,51 +142,61 @@ func run(ctx context.Context, args []string) error {
 
 // --- loading ---
 
-func load(ctx context.Context, deck string, replace bool, videos []string) error {
+// loadTitled loads videos, then waits for their titles; the videos are in the playlist by then.
+func loadTitled(ctx context.Context, deck string, replace bool, videos []string) error {
+	targets, err := load(ctx, deck, replace, videos)
+	if err != nil {
+		return err
+	}
+	return fetchTitles(ctx, deck, targets)
+}
+
+// load returns the videos as mpv has them: the clipboard's if none were given, paths made absolute.
+func load(ctx context.Context, deck string, replace bool, videos []string) ([]string, error) {
 	if replace {
 		onAir, err := liveDeck()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if onAir == deck {
-			return fmt.Errorf("deck %s is live; load deck %s or swap first", deck, otherDeck(deck))
+			return nil, fmt.Errorf("deck %s is live; load deck %s or swap first", deck, otherDeck(deck))
 		}
 	}
 	if len(videos) == 0 {
 		var err error
 		if videos, err = clipboardLines(); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	targets := make([]string, len(videos))
 	for i, video := range videos { // all checked before any is queued
 		var err error
 		if targets[i], err = toMPVTarget(video); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	if !isRunning(deck) {
 		if err := launch(ctx, deck); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	mode := "append-play" // on an idle deck plain append only lists the video, it doesn't load it
 	if replace {
 		if err := set(deck, "pause", true); err != nil {
-			return err
+			return nil, err
 		}
 		mode = "replace"
 	}
 	if err := do(deck, "loadfile", targets[0], mode); err != nil {
-		return err
+		return nil, err
 	}
 	for _, target := range targets[1:] {
 		if err := do(deck, "loadfile", target, "append"); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return targets, nil
 }
 
 func toMPVTarget(video string) (string, error) {
@@ -537,9 +547,13 @@ func status() error {
 		if err != nil {
 			return err
 		}
+		titles, err := storedTitles(deck)
+		if err != nil {
+			return err
+		}
 		for i, entry := range playlist {
 			cursor := map[bool]string{true: ">", false: " "}[entry.Current]
-			fmt.Printf("   %s %d. %s\n", cursor, i+1, cmp.Or(entry.Title, entry.Filename))
+			fmt.Printf("   %s %d. %s\n", cursor, i+1, cmp.Or(entry.Title, titles[titleKey(entry.Filename)], entry.Filename))
 		}
 	}
 	return nil
