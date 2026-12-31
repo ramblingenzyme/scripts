@@ -43,6 +43,7 @@ On air:
   decks live <deck>               cast the deck and play it, pause the other
   decks swap                      put the off-air deck live
   decks swap-after                swap when the live deck's current video ends
+  decks title on|off              show each deck's video title over its picture; off until turned on
 
 Info:
   decks [status]                  show each deck's state and playlist
@@ -94,6 +95,8 @@ func run(ctx context.Context, args []string) error {
 		return live(ctx, otherDeck(deck), true)
 	case len(args) == 1 && args[0] == "swap-after":
 		return swapAfter(ctx)
+	case len(args) == 2 && args[0] == "title" && (args[1] == "on" || args[1] == "off"):
+		return showTitles(args[1] == "on")
 	case len(args) == 1 && args[0] == "listen":
 		return listen(ctx, decksQuit())
 	case len(args) == 3 && args[0] == "listen" && args[1] == "--while" && isNumber(args[2]):
@@ -248,7 +251,15 @@ func clipboardLines() ([]string, error) {
 var errNoClipboardText = errors.New("no text on the clipboard")
 
 func launch(ctx context.Context, deck string) error {
+	overlay := ""
+	if other := otherDeck(deck); isRunning(other) { // so a swap doesn't drop or bring back the title
+		var err error
+		if overlay, err = get[string](other, "osd-msg1"); err != nil {
+			return err
+		}
+	}
 	mpv := exec.Command(mpvCommand[0], append(mpvCommand[1:],
+		"--osd-msg1="+overlay,
 		"--input-ipc-server="+socketPath(deck),
 		"--title=deck "+deck+"${?media-title: · ${media-title}}")...)
 	mpv.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -467,6 +478,28 @@ func restore(deck string, volume float64) error {
 		return err
 	}
 	return set(deck, "volume", volume)
+}
+
+// showTitles sets both decks, so the title stays on or off through a swap.
+func showTitles(on bool) error {
+	overlay := ""
+	if on {
+		overlay = "${?media-title:${media-title}}" // mpv expands it as each video starts
+	}
+	running := false
+	for _, deck := range decks {
+		if !isRunning(deck) {
+			continue
+		}
+		running = true
+		if err := set(deck, "osd-msg1", overlay); err != nil {
+			return err
+		}
+	}
+	if !running {
+		return errors.New("no deck is running")
+	}
+	return nil
 }
 
 // swapAfter waits in the foreground; kill it to cancel.

@@ -352,6 +352,28 @@ func TestTitles(t *testing.T) {
 	waitUntil(t, func() bool { return title(t, "a") == "deck a" })
 }
 
+func TestTitleOverlay(t *testing.T) {
+	fresh(t)
+	assertEqual(t, failDecks(t, "title", "on"), "no deck is running")
+	overlay := func(deck string) string {
+		var expanded string
+		if err := json.Unmarshal(send(t, deck, "expand-text", prop[string](t, deck, "osd-msg1")), &expanded); err != nil {
+			t.Fatal(err)
+		}
+		return expanded
+	}
+	runDecks(t, "load", "a", video("clip1.mp4"), video("clip2.mp4"))
+	assertEqual(t, overlay("a"), "")
+	runDecks(t, "title", "on")
+	waitUntil(t, func() bool { return overlay("a") == "clip1.mp4" })
+	runDecks(t, "next", "a")
+	waitUntil(t, func() bool { return overlay("a") == "clip2.mp4" })
+	runDecks(t, "load", "b", video("clip3.mp4")) // launched later, it matches deck a
+	waitUntil(t, func() bool { return overlay("b") == "clip3.mp4" })
+	runDecks(t, "title", "off")
+	assertEqual(t, overlay("a")+overlay("b"), "")
+}
+
 func TestWebTitles(t *testing.T) {
 	fresh(t)
 	const link, broken = "https://example.invalid/watch?v=1&t=2", "https://example.invalid/broken"
