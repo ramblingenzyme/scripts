@@ -68,8 +68,7 @@ menu_decks() {
   entry "deck b…" menu deck b
   entry swap report decks swap
   entry "swap after this video" report decks swap-after
-  entry "show titles" report decks title on
-  entry "hide titles" report decks title off
+  entry "show/hide titles" report decks title toggle
   entry status report decks status
 }
 

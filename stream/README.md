@@ -6,7 +6,7 @@ Streaming to Kick with two mpv decks on niri's dynamic cast.
 - `start_stream FILE`: loads deck a, runs `start_studio`, then puts deck a on the next empty workspace, and live once OBS captures. If a deck already has videos, it asks which deck gets the new ones, replacing nothing, stops there if OBS is up, and otherwise puts the deck that had videos live
 - `load_list [--queue] DECK FILE`: loads a deck with a list's videos, paused and looping, starting the deck if needed, or with `--queue` adds them to its playlist; the launcher's deck menus run it on the lists `stream` leaves in `/tmp`
 - `start_studio`: opens OBS beside the Kick dashboard and chat in qutebrowser, 75% and 25%, on an empty workspace, and starts `decks listen` for as long as OBS runs
-- `decks/`: the two decks: load, swap live, loop, `decks title on|off` to show video titles over the picture (off by default), `decks status` with web videos' titles, looked up with yt-dlp as they're queued, and `decks listen` for plumbed videos, which can open a deck, and exits once the decks quit, or with `--while PID` once that process does. A deck launched while the other runs opens on its workspace
+- `decks/`: the two decks: load, swap live, loop, `decks title on|off|toggle` to show video and chapter titles over the picture (off by default), `decks status` with web videos' titles, looked up with yt-dlp as they're queued, and `decks listen` for plumbed videos, which can open a deck, and exits once the decks quit, or with `--while PID` once that process does. A deck launched while the other runs opens on its workspace
 - `play [mpv args]`: plays the clipboard, a URL or path, in mpv
 - `cast-audio/`: relinks the audio of the window the dynamic cast shows to the `obs-audio` sink, and back when the cast moves on or stops, so you hear it through OBS's monitor
   - relinks rather than moves streams: EasyEffects moves any stream moved off its sink straight back, but leaves links alone
@@ -18,7 +18,7 @@ Streaming to Kick with two mpv decks on niri's dynamic cast.
 - `obs-monitor`: mutes or unmutes it, leaving the stream running; also in the launcher's stream menu
 - `niri.kdl`: floats the `stream-picker` terminal the launcher opens for `stream`
 
-Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf`, and the `obs-audio` sink from their pipewire config. In OBS, the source capturing `obs-audio.monitor` has monitoring off; `services/obs-monitor` does that job.
+Needs the `stream`, `deck` and `deck-title` mpv profiles from the dotfiles' `mpv.conf`, and the `obs-audio` sink from their pipewire config. In OBS, the source capturing `obs-audio.monitor` has monitoring off; `services/obs-monitor` does that job.
 
 ## Install
 

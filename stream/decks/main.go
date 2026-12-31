@@ -43,7 +43,8 @@ On air:
   decks live <deck>               cast the deck and play it, pause the other
   decks swap                      put the off-air deck live
   decks swap-after                swap when the live deck's current video ends
-  decks title on|off              show each deck's video title over its picture; off until turned on
+  decks title on|off|toggle       show each deck's video and chapter title over its picture; off until
+                                  turned on
 
 Info:
   decks [status]                  show each deck's state and playlist
@@ -98,6 +99,8 @@ func run(ctx context.Context, args []string) error {
 		return swapAfter(ctx)
 	case len(args) == 2 && args[0] == "title" && (args[1] == "on" || args[1] == "off"):
 		return showTitles(args[1] == "on")
+	case len(args) == 2 && args[0] == "title" && args[1] == "toggle":
+		return toggleTitles()
 	case len(args) == 2 && args[0] == "pick":
 		deck, err := pick(ctx, args[1])
 		if err != nil {
@@ -259,17 +262,19 @@ func clipboardLines() ([]string, error) {
 var errNoClipboardText = errors.New("no text on the clipboard")
 
 func launch(ctx context.Context, deck string) error {
-	overlay := ""
+	args := append(mpvCommand[1:],
+		"--input-ipc-server="+socketPath(deck),
+		"--title=deck "+deck+"${?media-title: · ${media-title}}")
 	if other := otherDeck(deck); isRunning(other) { // so a swap doesn't drop or bring back the title
-		var err error
-		if overlay, err = get[string](other, "osd-msg1"); err != nil {
+		showing, err := showsTitle(other)
+		if err != nil {
 			return err
 		}
+		if showing {
+			args = append(args, "--profile="+titleProfile)
+		}
 	}
-	mpv := exec.Command(mpvCommand[0], append(mpvCommand[1:],
-		"--osd-msg1="+overlay,
-		"--input-ipc-server="+socketPath(deck),
-		"--title=deck "+deck+"${?media-title: · ${media-title}}")...)
+	mpv := exec.Command(mpvCommand[0], args...)
 	mpv.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := mpv.Start(); err != nil {
 		return err
@@ -488,19 +493,25 @@ func restore(deck string, volume float64) error {
 	return set(deck, "volume", volume)
 }
 
+// titleProfile is the mpv profile holding the title's text; restoring it takes the title off.
+const titleProfile = "deck-title"
+
 // showTitles sets both decks, so the title stays on or off through a swap.
 func showTitles(on bool) error {
-	overlay := ""
-	if on {
-		overlay = "${?media-title:${media-title}}" // mpv expands it as each video starts
-	}
 	running := false
 	for _, deck := range decks {
 		if !isRunning(deck) {
 			continue
 		}
 		running = true
-		if err := set(deck, "osd-msg1", overlay); err != nil {
+		showing, err := showsTitle(deck)
+		if err != nil {
+			return err
+		}
+		if showing == on {
+			continue
+		}
+		if err := do(deck, "apply-profile", titleProfile, map[bool]string{true: "apply", false: "restore"}[on]); err != nil {
 			return err
 		}
 	}
@@ -508,6 +519,25 @@ func showTitles(on bool) error {
 		return errors.New("no deck is running")
 	}
 	return nil
+}
+
+func toggleTitles() error {
+	for _, deck := range decks {
+		if !isRunning(deck) {
+			continue
+		}
+		showing, err := showsTitle(deck)
+		if err != nil {
+			return err
+		}
+		return showTitles(!showing) // the decks always match, so the first one running decides
+	}
+	return errors.New("no deck is running")
+}
+
+func showsTitle(deck string) (bool, error) {
+	overlay, err := get[string](deck, "osd-msg1")
+	return overlay != "", err
 }
 
 // swapAfter waits in the foreground; kill it to cancel.

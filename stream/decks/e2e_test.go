@@ -73,10 +73,11 @@ sed -i 1d "$ROFI_PICKS"
 echo "$pick"
 `
 
-// The yt-dlp fake names a video after its URL, and fails for one containing "broken".
+// The yt-dlp fake names a video after its URL, fails for one containing "broken", and is slow for one
+// containing "slow", mpv's own call to open it included.
 const fakeYtDlp = `#!/bin/sh
 for url; do :; done
-case "$url" in *broken*) exit 1 ;; esac
+case "$url" in *broken*) exit 1 ;; *slow*) sleep 2 ;; esac
 echo "Title of $url"
 `
 
@@ -355,23 +356,43 @@ func TestTitles(t *testing.T) {
 func TestTitleOverlay(t *testing.T) {
 	fresh(t)
 	assertEqual(t, failDecks(t, "title", "on"), "no deck is running")
-	overlay := func(deck string) string {
-		var expanded string
-		if err := json.Unmarshal(send(t, deck, "expand-text", prop[string](t, deck, "osd-msg1")), &expanded); err != nil {
-			t.Fatal(err)
-		}
-		return expanded
-	}
 	runDecks(t, "load", "a", video("clip1.mp4"), video("clip2.mp4"))
-	assertEqual(t, overlay("a"), "")
+	assertEqual(t, overlay(t, "a"), "")
 	runDecks(t, "title", "on")
-	waitUntil(t, func() bool { return overlay("a") == "clip1.mp4" })
+	runDecks(t, "title", "on") // a second time mustn't stop off from taking it down
+	waitUntil(t, func() bool { return overlay(t, "a") == "clip1.mp4" })
 	runDecks(t, "next", "a")
-	waitUntil(t, func() bool { return overlay("a") == "clip2.mp4" })
+	waitUntil(t, func() bool { return overlay(t, "a") == "clip2.mp4" })
 	runDecks(t, "load", "b", video("clip3.mp4")) // launched later, it matches deck a
-	waitUntil(t, func() bool { return overlay("b") == "clip3.mp4" })
+	waitUntil(t, func() bool { return overlay(t, "b") == "clip3.mp4" })
 	runDecks(t, "title", "off")
-	assertEqual(t, overlay("a")+overlay("b"), "")
+	assertEqual(t, overlay(t, "a")+overlay(t, "b"), "")
+	runDecks(t, "title", "toggle")
+	assertEqual(t, overlay(t, "a")+overlay(t, "b"), "clip2.mp4clip3.mp4")
+	runDecks(t, "title", "toggle")
+	assertEqual(t, overlay(t, "a")+overlay(t, "b"), "")
+}
+
+func TestOverlayWaitsForVideo(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"))
+	runDecks(t, "title", "on")
+	waitUntil(t, func() bool { return overlay(t, "a") == "clip1.mp4" })
+	send(t, "a", "loadfile", "https://example.invalid/slow")
+	waitUntil(t, func() bool { return prop[string](t, "a", "media-title") == "slow" })
+	assertEqual(t, overlay(t, "a"), "")
+}
+
+func TestChapterOverlay(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("chapters.mkv"), video("chapters.mp4"))
+	runDecks(t, "title", "on")
+	for entry, name := range []string{"chapters.mkv", "chapters.mp4"} { // they report unnamed chapters differently
+		send(t, "a", "set_property", "playlist-pos", entry)
+		waitUntil(t, func() bool { return overlay(t, "a") == name+" · Intro" })
+		send(t, "a", "set_property", "chapter", 1)
+		waitUntil(t, func() bool { return overlay(t, "a") == name })
+	}
 }
 
 func TestWebTitles(t *testing.T) {
@@ -587,6 +608,20 @@ func setup(scratch string) error {
 		encode.Stderr = os.Stderr
 		if err := encode.Run(); err != nil {
 			return fmt.Errorf("encoding %s: %w", name, err)
+		}
+	}
+	// Two chapters, the second unnamed.
+	chapters := filepath.Join(scratch, "chapters.txt")
+	if err := os.WriteFile(chapters, []byte(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1\nSTART=0\nEND=10\ntitle=Intro\n"+
+		"[CHAPTER]\nTIMEBASE=1/1\nSTART=10\nEND=30\n"), 0o644); err != nil {
+		return err
+	}
+	for _, name := range []string{"chapters.mkv", "chapters.mp4"} {
+		mux := exec.Command("ffmpeg", "-loglevel", "error", "-i", video("long.mp4"), "-f", "ffmetadata", "-i", chapters,
+			"-map_chapters", "1", "-c", "copy", video(name))
+		mux.Stderr = os.Stderr
+		if err := mux.Run(); err != nil {
+			return fmt.Errorf("muxing %s: %w", name, err)
 		}
 	}
 	clip, err := os.ReadFile(video("clip1.mp4"))
@@ -831,10 +866,15 @@ func send(t *testing.T, deck string, command ...any) json.RawMessage {
 	return data
 }
 
-func title(t *testing.T, deck string) string {
+func title(t *testing.T, deck string) string { t.Helper(); return expand(t, deck, "title") }
+
+func overlay(t *testing.T, deck string) string { t.Helper(); return expand(t, deck, "osd-msg1") }
+
+// expand is a text option as mpv displays it, with the properties it names filled in.
+func expand(t *testing.T, deck, option string) string {
 	t.Helper()
 	var expanded string
-	if err := json.Unmarshal(send(t, deck, "expand-text", prop[string](t, deck, "title")), &expanded); err != nil {
+	if err := json.Unmarshal(send(t, deck, "expand-text", prop[string](t, deck, option)), &expanded); err != nil {
 		t.Fatal(err)
 	}
 	return expanded
