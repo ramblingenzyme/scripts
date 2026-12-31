@@ -1,12 +1,18 @@
 #!/bin/bash
 # Loads DECK with the videos in FILE, one per line, paused and looping; starts the deck if it isn't
-# running.
-#   load_list DECK FILE
+# running. With --queue, adds them after what the deck already has instead, and leaves its looping be.
+#   load_list [--queue] DECK FILE
 set -euo pipefail
+
+command=load
+if [[ ${1:-} == --queue ]]; then
+  command=queue
+  shift
+fi
 
 # Editing the list can leave blank lines, which aren't videos.
 mapfile -t VIDEOS < <(sed '/^[[:space:]]*$/d' "$2")
-# With no videos, decks load would read the clipboard instead.
+# With no videos, decks would read the clipboard instead.
 [[ ${#VIDEOS[@]} -gt 0 ]] || { echo "no videos in $2" >&2; exit 1; }
-decks load "$1" "${VIDEOS[@]}"
-decks loop "$1" on
+decks "$command" "$1" "${VIDEOS[@]}"
+[[ $command == queue ]] || decks loop "$1" on

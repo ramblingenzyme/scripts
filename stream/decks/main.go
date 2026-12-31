@@ -48,6 +48,7 @@ On air:
 Info:
   decks [status]                  show each deck's state and playlist
   decks window <deck>             print the deck's niri window id
+  decks pick <message>            ask in rofi for a deck, showing message, and print it
 `
 
 var (
@@ -97,6 +98,13 @@ func run(ctx context.Context, args []string) error {
 		return swapAfter(ctx)
 	case len(args) == 2 && args[0] == "title" && (args[1] == "on" || args[1] == "off"):
 		return showTitles(args[1] == "on")
+	case len(args) == 2 && args[0] == "pick":
+		deck, err := pick(ctx, args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Println(deck)
+		return nil
 	case len(args) == 1 && args[0] == "listen":
 		return listen(ctx, decksQuit())
 	case len(args) == 3 && args[0] == "listen" && args[1] == "--while" && isNumber(args[2]):

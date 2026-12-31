@@ -1,10 +1,29 @@
 #!/bin/bash
 # Loads deck a with FILE's videos, one per line, opens the studio, and puts deck a live on its own
-# workspace once OBS captures.
+# workspace once OBS captures. If a deck already has videos, asks which deck gets FILE's instead and
+# never replaces any; then if OBS is up, that's all it does, since the stream is already set up.
 set -euo pipefail
 
-load_list a "$1"
-MPV_ID=$(decks window a)
+# Assigned on its own so that decks failing stops here, rather than reading as empty decks.
+status=$(decks status)
+# The decks with videos: status indents a deck's entries under its line.
+loaded=$(awk '/^[^ ]/ { deck = $1; next } !seen[deck]++ { print deck }' <<<"$status")
+on_air=a
+if [[ -z $loaded ]]; then
+  load_list a "$1"
+else
+  # Escape stops here; the launcher's "load past stream" still has the list.
+  deck=$(decks pick "$(grep -c '[^[:space:]]' "$1") picked videos")
+  if [[ $loaded == *"$deck"* ]]; then
+    load_list --queue "$deck" "$1"
+  else
+    load_list "$deck" "$1"
+  fi
+  if pgrep -x obs >/dev/null; then exit; fi
+  # What was lined up first goes out first, whichever deck got the new videos.
+  on_air=${loaded%%$'\n'*}
+fi
+MPV_ID=$(decks window "$on_air")
 
 start_studio
 # niri keeps an empty workspace last on each output; the deck takes the one after the studio's.
@@ -16,4 +35,4 @@ niri msg action move-window-to-workspace "$EMPTY" --window-id "$MPV_ID" --focus 
 until niri msg -j casts | jq -e 'any(.is_dynamic_target)' > /dev/null; do
   sleep 0.2
 done
-decks live a
+decks live "$on_air"

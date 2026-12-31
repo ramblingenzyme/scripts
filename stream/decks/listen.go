@@ -90,11 +90,12 @@ func exited(pid int) func() bool {
 	return func() bool { return syscall.Kill(pid, 0) != nil }
 }
 
-// queuePlumbed asks which deck gets the video, with a rofi picker that preselects the likely one.
-func queuePlumbed(ctx context.Context, video string) error {
+// pick asks in rofi which deck gets what message names, preselecting the likely one, and returns the
+// deck or whichever of the others was picked.
+func pick(ctx context.Context, message string, others ...string) (string, error) {
 	onAir, err := liveDeck()
 	if err != nil {
-		return err
+		return "", err
 	}
 	// Suggest the off-air deck only once it's open: with one deck in use, append to the live one rather
 	// than launching a second. Before the first `decks live`, a is the deck start_stream puts on air.
@@ -102,24 +103,31 @@ func queuePlumbed(ctx context.Context, video string) error {
 	if isRunning(otherDeck(suggested)) {
 		suggested = otherDeck(suggested)
 	}
-	choices := []string{suggested, otherDeck(suggested), "mpv"}
+	choices := append([]string{suggested, otherDeck(suggested)}, others...)
 	labels := make([]string, len(choices))
 	for i, choice := range choices {
 		labels[i] = choiceLabel(choice, onAir)
 	}
 
-	picked, err := rofi.Pick(ctx, "queue", video, labels)
+	picked, err := rofi.Pick(ctx, "queue", message, labels)
+	if err != nil {
+		return "", err
+	}
+	return choices[picked], nil
+}
+
+func queuePlumbed(ctx context.Context, video string) error {
+	deck, err := pick(ctx, video, "mpv")
 	if errors.Is(err, rofi.ErrCancelled) {
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	if choices[picked] == "mpv" {
+	if deck == "mpv" {
 		openInMPV(video)
 		return nil
 	}
-	deck := choices[picked]
 	if _, err := load(ctx, deck, false, []string{video}); err != nil {
 		return err
 	}

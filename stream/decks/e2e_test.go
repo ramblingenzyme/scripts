@@ -513,6 +513,19 @@ func TestListenPicksOtherDeckAndCancels(t *testing.T) {
 	assertNames(t, "b", "clip2.mp4")
 }
 
+func TestPick(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "live", "a")
+	runDecks(t, "load", "b", video("clip1.mp4"))
+	if err := os.WriteFile(rofiPicks, []byte("0\n\n"), 0o644); err != nil { // the first choice, then Escape
+		t.Fatal(err)
+	}
+	assertEqual(t, runDecks(t, "pick", "2 videos"), "b\n")
+	assertEqual(t, rofiLabels(t), "b · off air · 1 in playlist|a · live · 1 in playlist")
+	failDecks(t, "pick", "2 videos")
+}
+
 func TestListenOnlyOnce(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("long.mp4"))
