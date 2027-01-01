@@ -624,7 +624,11 @@ func status() error {
 		}
 		for i, entry := range playlist {
 			cursor := map[bool]string{true: ">", false: " "}[entry.Current]
-			fmt.Printf("   %s %d. %s\n", cursor, i+1, cmp.Or(entry.Title, titles[titleKey(entry.Filename)], entry.Filename))
+			label := entry.Filename
+			if title := cmp.Or(entry.Title, titles[titleKey(entry.Filename)]); title != "" {
+				label = title + " · " + entry.Filename
+			}
+			fmt.Printf("   %s %d. %s\n", cursor, i+1, label)
 		}
 	}
 	return nil

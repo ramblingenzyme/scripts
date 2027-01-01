@@ -383,6 +383,16 @@ func TestOverlayWaitsForVideo(t *testing.T) {
 	assertEqual(t, overlay(t, "a"), "")
 }
 
+func TestOverlayHidesUnderControls(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"))
+	runDecks(t, "title", "on")
+	waitUntil(t, func() bool { return overlay(t, "a") == "clip1.mp4" })
+	send(t, "a", "script-message", "osc-show")
+	waitUntil(t, func() bool { return overlay(t, "a") == "" })
+	waitUntil(t, func() bool { return overlay(t, "a") == "clip1.mp4" }) // back once they fade
+}
+
 func TestChapterOverlay(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("chapters.mkv"), video("chapters.mp4"))
@@ -400,8 +410,8 @@ func TestWebTitles(t *testing.T) {
 	const link, broken = "https://example.invalid/watch?v=1&t=2", "https://example.invalid/broken"
 	runDecks(t, "load", "a", video("clip1.mp4"), broken, link) // exits 0 despite the failed lookup
 	status := runDecks(t)
-	assert(t, strings.Contains(status, "3. Title of "+link), status)
-	assert(t, strings.Contains(status, "2. "+broken), status)
+	assert(t, strings.Contains(status, "3. Title of "+link+" · "+link+"\n"), status)
+	assert(t, strings.Contains(status, "2. "+broken+"\n"), status)
 
 	const plumbed = "https://example.invalid/plumbed"
 	startListening(t, nil, "0")

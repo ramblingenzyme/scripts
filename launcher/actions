@@ -107,7 +107,7 @@ menu_lists() {
 }
 
 # The deck's playlist from decks status, whose entries are indented under each deck's line as
-# "> 1. title", with > on the one playing.
+# "> 1. title · path", with > on the one playing.
 menu_playlist() {
   local action=$1 deck=$2 listing line current
   header "$action" "menu deck $deck"
@@ -120,6 +120,8 @@ menu_playlist() {
     current=
     [[ $line == '>'* ]] && current=" · playing"
     line=${line#> }
+    # The URL or path after a title would push the rest out of view.
+    if [[ $line == *' · '/* || $line == *' · '*://* ]]; then line=${line% · *}; fi
     entry "$line$current" report decks "$action" "$deck" "${line%%.*}"
   done <<<"$listing"
 }
