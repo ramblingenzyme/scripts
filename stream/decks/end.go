@@ -24,13 +24,18 @@ const (
 	stopPollInterval = 200 * time.Millisecond
 )
 
-// endAfter waits in the foreground for the live deck's current video to end, then ends the stream on
-// black. It runs while you're asleep, so what can be checked is checked before waiting, and once the
+// endAfter waits in the foreground for the live deck's current video or playlist to end, then ends the
+// stream on black. It runs while you're asleep, so what can be checked is checked before waiting, and once the
 // video has ended, a failed step never keeps the later ones from running.
-func endAfter(ctx context.Context, hibernate bool) error {
+func endAfter(ctx context.Context, playlist, hibernate bool) error {
 	deck, err := requireLiveDeck()
 	if err != nil {
 		return err
+	}
+	if idle, err := get[bool](deck, "idle-active"); err != nil {
+		return err
+	} else if idle {
+		return fmt.Errorf("deck %s has nothing playing to wait for", deck)
 	}
 	if err := requireStreaming(); err != nil {
 		return err
@@ -45,17 +50,20 @@ func endAfter(ctx context.Context, hibernate bool) error {
 	}
 	signal.Ignore(syscall.SIGHUP) // closing the terminal mustn't leave the stream up all night
 
-	then := ""
+	what, then := "current video", ""
+	if playlist {
+		what = "playlist"
+	}
 	if hibernate {
 		then = " and hibernating"
 	}
-	fmt.Printf("ending the stream%s after deck %s's current video; decks end-after --cancel calls it off\n", then, deck)
+	fmt.Printf("ending the stream%s after deck %s's %s; decks end-after --cancel calls it off\n", then, deck, what)
 
-	deck, err = waitForLiveEnd(ctx, deck)
+	deck, release, err := waitForLiveEnd(ctx, deck, playlist)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	err = errors.Join(err, stopOnBlack(ctx, deck))
+	err = errors.Join(err, stopOnBlack(ctx, deck, playlist, release))
 	if hibernate && ctx.Err() == nil {
 		if out, failed := exec.Command("loginctl", "hibernate").CombinedOutput(); failed != nil {
 			err = errors.Join(err, fmt.Errorf("hibernate: %w: %s", failed, strings.TrimSpace(string(out))))
@@ -64,37 +72,34 @@ func endAfter(ctx context.Context, hibernate bool) error {
 	return errors.Join(err, ctx.Err())
 }
 
-// waitForLiveEnd returns the deck whose video ended on air, held on its last frame, following swaps
-// made meanwhile. If the live deck closes instead, that counts as its end, as nothing is left on air,
+// waitForLiveEnd returns the deck whose video or playlist ended on air, held there until release,
+// following swaps made meanwhile. If the live deck closes instead, that counts as its end, as nothing is left on air,
 // unless another window has been cast.
-func waitForLiveEnd(ctx context.Context, deck string) (string, error) {
-	if err := set(deck, "keep-open", "always"); err != nil {
-		return deck, err
+func waitForLiveEnd(ctx context.Context, deck string, playlist bool) (string, func() error, error) {
+	release, err := holdAtEnd(deck, playlist)
+	if err != nil {
+		return deck, release, err
 	}
 	for {
-		onAir, err := waitForEnd(ctx, deck)
+		onAir, err := waitForEnd(ctx, deck, playlist)
 		switch {
 		case ctx.Err() != nil:
-			if isRunning(deck) {
-				return deck, set(deck, "keep-open", "yes")
-			}
-			return deck, nil
+			return deck, release, release()
 		case err == nil && onAir != "" && onAir != deck:
-			if isRunning(deck) {
-				err = set(deck, "keep-open", "yes")
-			}
+			released := release()
 			deck = onAir
-			if err := errors.Join(err, set(deck, "keep-open", "always")); err != nil {
-				return deck, err
+			release, err = holdAtEnd(deck, playlist)
+			if err := errors.Join(released, err); err != nil {
+				return deck, release, err
 			}
 			continue
 		case errors.Is(err, errDeckClosed):
 			if !castShowsWindow() {
-				return deck, nil
+				return deck, release, nil
 			}
 		// With niri failing, the deck last seen on air is the best guess.
 		case err != nil || onAir == deck:
-			return deck, nil
+			return deck, release, nil
 		}
 		// Another window is cast, so the stream goes on until a deck is back on air.
 		select {
@@ -124,7 +129,7 @@ func castShowsWindow() bool {
 
 // stopOnBlack fades the deck to black, holds it, stops the stream and leaves the deck paused on its
 // next video. Cancelled before the stop, it brings the deck back and leaves the stream up.
-func stopOnBlack(ctx context.Context, deck string) error {
+func stopOnBlack(ctx context.Context, deck string, playlist bool, release func() error) error {
 	var err error
 	if isRunning(deck) {
 		var show func() error
@@ -132,7 +137,7 @@ func stopOnBlack(ctx context.Context, deck string) error {
 		defer func() {
 			if isRunning(deck) {
 				show()
-				set(deck, "keep-open", "yes")
+				release()
 			}
 		}()
 	}
@@ -141,7 +146,11 @@ func stopOnBlack(ctx context.Context, deck string) error {
 	}
 	err = errors.Join(err, stopStream())
 	if isRunning(deck) {
-		err = errors.Join(err, set(deck, "pause", true), cueNext(deck))
+		err = errors.Join(err, set(deck, "pause", true))
+		if playlist {
+			err = errors.Join(err, release()) // so a playlist that loops is cued from the top
+		}
+		err = errors.Join(err, cueNext(deck))
 	}
 	return err
 }

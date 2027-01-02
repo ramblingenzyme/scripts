@@ -376,6 +376,57 @@ func TestEndAfterFollowsSwap(t *testing.T) {
 	assertEqual(t, calls(), "")
 }
 
+func TestEndAfterPlaylist(t *testing.T) {
+	fresh(t)
+	obs := startOBS(t, true)
+	runDecks(t, "load", "a", video("clip1.mp4"), video("clip2.mp4"), video("clip3.mp4"))
+	runDecks(t, "loop", "a", "on")
+	runDecks(t, "live", "a")
+	ending, stderr := startDecks(t, "end-after", "--playlist")
+	waitUntil(t, func() bool { return !looping(t, "a") })
+	waitUntil(t, func() bool { return prop[float64](t, "a", "brightness") < 0 })
+	assertEqual(t, prop[int](t, "a", "playlist-pos"), 2)
+	time.Sleep(blackHold - 2*time.Second)
+	code := waitExit(t, ending)
+	assert(t, code == 0, fmt.Sprintf("exit %d: %s", code, stderr))
+	assert(t, !obs.live.Load(), "the stream is stopped")
+	assert(t, looping(t, "a"), "it loops again")
+	waitUntil(t, func() bool { return prop[int](t, "a", "playlist-pos") == 0 })
+	assert(t, prop[bool](t, "a", "pause"), "the top of the playlist waits, paused")
+}
+
+// A dead link last leaves mpv idle, with no last frame to reach.
+func TestEndAfterPlaylistDeadLink(t *testing.T) {
+	fresh(t)
+	startOBS(t, true)
+	runDecks(t, "load", "a", video("clip1.mp4"), "https://youtube.com/watch?v=broken")
+	runDecks(t, "live", "a")
+	ending, _ := startDecks(t, "end-after", "--playlist")
+	waitUntil(t, func() bool { return prop[bool](t, "a", "idle-active") })
+	waitUntil(t, func() bool { return prop[float64](t, "a", "brightness") < 0 })
+	runDecks(t, "end-after", "--cancel")
+	waitExit(t, ending)
+	assert(t, strings.Contains(failDecks(t, "end-after"), "nothing playing"), "needs something to wait for")
+}
+
+func TestEndAfterPlaylistFollowsSwapAndCancels(t *testing.T) {
+	fresh(t)
+	startOBS(t, true)
+	for _, deck := range decks {
+		runDecks(t, "load", deck, video("long.mp4"))
+		runDecks(t, "loop", deck, "on")
+	}
+	runDecks(t, "live", "a")
+	ending, _ := startDecks(t, "end-after", "--playlist")
+	waitUntil(t, func() bool { return !looping(t, "a") })
+	assert(t, looping(t, "b"), "only the live deck stops looping")
+	runDecks(t, "swap")
+	waitUntil(t, func() bool { return looping(t, "a") && !looping(t, "b") })
+	runDecks(t, "end-after", "--cancel")
+	assertEqual(t, waitExit(t, ending), 0)
+	assert(t, looping(t, "b"), "called off, it loops again")
+}
+
 func TestEndAfterCancelWhileWaiting(t *testing.T) {
 	fresh(t)
 	startOBS(t, true)
@@ -1207,6 +1258,11 @@ func startOBS(t *testing.T, stops bool) *fakeOBS {
 		}
 	}()
 	return obs
+}
+
+func looping(t *testing.T, deck string) bool {
+	t.Helper()
+	return raw(t, deck, "loop-playlist") == `"inf"`
 }
 
 // calls is every loginctl and pkill decks ran, in order.
