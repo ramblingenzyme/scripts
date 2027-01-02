@@ -27,6 +27,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ramblingenzyme/scripts/internal/instance"
 )
 
 const fakeNiri = `#!/bin/sh
@@ -111,6 +113,7 @@ func runE2E(m *testing.M) int {
 		return 1
 	}
 	defer stopPlumber()
+	defer stopListener()
 	defer quitDecks()
 	return m.Run()
 }
@@ -359,18 +362,19 @@ func TestTitleOverlay(t *testing.T) {
 	runDecks(t, "load", "a", video("clip1.mp4"), video("clip2.mp4"))
 	assertEqual(t, overlay(t, "a"), "")
 	runDecks(t, "title", "on")
-	runDecks(t, "title", "on") // a second time mustn't stop off from taking it down
 	waitUntil(t, func() bool { return overlay(t, "a") == "clip1.mp4" })
 	runDecks(t, "next", "a")
 	waitUntil(t, func() bool { return overlay(t, "a") == "clip2.mp4" })
 	runDecks(t, "load", "b", video("clip3.mp4")) // launched later, it matches deck a
 	waitUntil(t, func() bool { return overlay(t, "b") == "clip3.mp4" })
 	runDecks(t, "title", "off")
-	assertEqual(t, overlay(t, "a")+overlay(t, "b"), "")
+	waitUntil(t, func() bool { return overlay(t, "a")+overlay(t, "b") == "" })
 	runDecks(t, "title", "toggle")
-	assertEqual(t, overlay(t, "a")+overlay(t, "b"), "clip2.mp4clip3.mp4")
+	waitUntil(t, func() bool { return overlay(t, "a")+overlay(t, "b") == "clip2.mp4clip3.mp4" })
 	runDecks(t, "title", "toggle")
-	assertEqual(t, overlay(t, "a")+overlay(t, "b"), "")
+	waitUntil(t, func() bool { return overlay(t, "a")+overlay(t, "b") == "" })
+	send(t, "a", "keypress", "t") // pressed on one deck, it sets both
+	waitUntil(t, func() bool { return overlay(t, "a")+overlay(t, "b") == "clip2.mp4clip3.mp4" })
 }
 
 func TestOverlayWaitsForVideo(t *testing.T) {
@@ -405,18 +409,29 @@ func TestChapterOverlay(t *testing.T) {
 	}
 }
 
-func TestWebTitles(t *testing.T) {
+func TestFilmOverlay(t *testing.T) {
 	fresh(t)
-	const link, broken = "https://example.invalid/watch?v=1&t=2", "https://example.invalid/broken"
-	runDecks(t, "load", "a", video("clip1.mp4"), broken, link) // exits 0 despite the failed lookup
-	status := runDecks(t)
-	assert(t, strings.Contains(status, "3. Title of "+link+" · "+link+"\n"), status)
-	assert(t, strings.Contains(status, "2. "+broken+"\n"), status)
+	runDecks(t, "load", "a", filmOf(t, "chapters.mkv"), video("chapters.mkv"))
+	runDecks(t, "title", "on")
+	waitUntil(t, func() bool { return overlay(t, "a") != "" })
+	assertEqual(t, prop[string](t, "a", "chapter-metadata/title"), "Intro")
+	assertEqual(t, overlay(t, "a"), "Film (1999)") // no chapter
+	runDecks(t, "next", "a")
+	waitUntil(t, func() bool { return overlay(t, "a") == "chapters.mkv · Intro" })
+}
 
-	const plumbed = "https://example.invalid/plumbed"
-	startListening(t, nil, "0")
-	plumbVideo(t, plumbed)
-	waitUntil(t, func() bool { return strings.Contains(runDecks(t), "4. Title of "+plumbed) })
+func TestQueuedTitles(t *testing.T) {
+	fresh(t)
+	film := filmOf(t, "clip2.mp4")
+	const broken, link = "https://example.invalid/broken", "https://example.invalid/watch?v=1&t=2"
+	runDecks(t, "load", "a", video("clip1.mp4"), film, broken, link)
+	waitUntil(t, func() bool { return strings.Contains(runDecks(t), "4. Title of "+link+" · "+link+"\n") })
+	status := runDecks(t)
+	assert(t, strings.Contains(status, "2. Film (1999) · "+film+"\n"), status)
+	assert(t, strings.Contains(status, "3. "+broken+"\n"), status)
+
+	send(t, "a", "loadfile", "https://example.invalid/direct", "append") // queued without decks
+	waitUntil(t, func() bool { return strings.Contains(runDecks(t), "5. Title of https://example.invalid/direct") })
 }
 
 func TestWindowAndStatus(t *testing.T) {
@@ -471,14 +486,14 @@ func TestListenOneDeck(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("long.mp4"))
 	runDecks(t, "live", "a")
-	listener := startListening(t, nil, "0")
+	answerPicks(t, "0")
 	plumbVideo(t, video("clip1.mp4"))
 	waitUntil(t, func() bool { return len(names(t, "a")) == 2 })
 	assertNames(t, "a", "long.mp4", "clip1.mp4")
 	assertEqual(t, rofiLabels(t), "a · live · 1 in playlist|b · not open|mpv window")
 	assert(t, !isRunning("b"), "one deck in use: no second deck launched")
 	quitDecks()
-	assertEqual(t, waitExit(t, listener), 0)
+	waitUntil(t, func() bool { return !listening() })
 }
 
 func TestListenOpensFirstDeck(t *testing.T) {
@@ -504,11 +519,11 @@ func TestListenWhile(t *testing.T) {
 	t.Cleanup(func() { obs.Process.Kill(); obs.Wait() })
 	runDecks(t, "load", "a", video("long.mp4"))
 	listener := startListening(t, []string{"--while", fmt.Sprint(obs.Process.Pid)}, "0", "0")
-	plumbVideo(t, video("clip1.mp4")) // so it's seen deck a before it quits
+	plumbVideo(t, video("clip1.mp4")) // queued once: the listener opening deck a started has the port
 	waitUntil(t, func() bool { return len(names(t, "a")) == 2 })
 	quitDecks()
 	time.Sleep(deckPollInterval + 500*time.Millisecond)
-	// Still holding the port, so it can open a deck again.
+	// The deck's listener has stopped and this one taken over, so it can open a deck again.
 	plumbVideo(t, video("clip2.mp4"))
 	waitUntil(t, func() bool { return isRunning("a") && len(names(t, "a")) == 1 })
 	obs.Process.Kill()
@@ -517,12 +532,29 @@ func TestListenWhile(t *testing.T) {
 	quitDecks()
 }
 
+func TestListenWhileGivesUpWaiting(t *testing.T) {
+	fresh(t)
+	obs := exec.Command("sleep", "60")
+	if err := obs.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { obs.Process.Kill(); obs.Wait() })
+	runDecks(t, "load", "a", video("long.mp4"))
+	waitUntil(t, listening)
+	listener := startListening(t, []string{"--while", fmt.Sprint(obs.Process.Pid)})
+	time.Sleep(2 * lockPollInterval)
+	obs.Process.Kill()
+	obs.Wait()
+	assertEqual(t, waitExit(t, listener), 0)
+	assert(t, listening(), "the deck's listener outlives it")
+}
+
 func TestListenTwoDecks(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("long.mp4"))
 	runDecks(t, "live", "a")
 	runDecks(t, "queue", "b", video("clip2.mp4"))
-	startListening(t, nil, "0")
+	answerPicks(t, "0")
 	plumbVideo(t, video("clip1.mp4"))
 	waitUntil(t, func() bool { return len(names(t, "b")) == 2 })
 	assertNames(t, "b", "clip2.mp4", "clip1.mp4")
@@ -535,7 +567,7 @@ func TestListenPicksOtherDeckAndCancels(t *testing.T) {
 	runDecks(t, "load", "a", video("long.mp4"))
 	runDecks(t, "live", "a")
 	runDecks(t, "queue", "b", video("clip2.mp4"))
-	startListening(t, nil, "", "1") // Escape, then the second choice
+	answerPicks(t, "", "1") // Escape, then the second choice
 	plumbVideo(t, video("clip1.mp4"))
 	plumbVideo(t, video("clip3.mp4"))
 	// Messages are handled in order, so once clip3 lands, clip1 was already dropped.
@@ -560,8 +592,7 @@ func TestPick(t *testing.T) {
 func TestListenOnlyOnce(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("long.mp4"))
-	startListening(t, nil, "")
-	plumbVideo(t, video("clip1.mp4")) // accepted, so the first listener is up and holds the lock
+	waitUntil(t, listening)
 	assert(t, strings.Contains(failDecks(t, "listen"), "already running"), "a second listener would queue everything twice")
 }
 
@@ -595,7 +626,7 @@ func setup(scratch string) error {
 		}
 	}
 	for name, value := range map[string]string{
-		"PATH": fakes + ":" + os.Getenv("PATH"), "NIRI_LOG": niriLog, "NIRI_CAST": niriCast,
+		"PATH": fakes + ":" + scratch + ":" + os.Getenv("PATH"), "NIRI_LOG": niriLog, "NIRI_CAST": niriCast,
 		"XDG_RUNTIME_DIR": runtimeDir, "CLIPBOARD": "", "ROFI_LOG": rofiLog, "ROFI_PICKS": rofiPicks,
 	} {
 		os.Setenv(name, value)
@@ -649,6 +680,7 @@ func setup(scratch string) error {
 func fresh(t *testing.T) {
 	t.Helper()
 	quitDecks()
+	stopListener()
 	os.Remove(niriCast)
 	if err := os.WriteFile(niriLog, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -664,6 +696,17 @@ func quitDecks() {
 		for deadline := time.Now().Add(5 * time.Second); isRunning(deck) && time.Now().Before(deadline); {
 			time.Sleep(50 * time.Millisecond)
 		}
+	}
+}
+
+// listening reports whether a listener holds the video port.
+func listening() bool { return instance.Signal("plumb-video", 0) == nil }
+
+// stopListener stops the listener opening a deck started, rather than waiting for it to see them quit.
+func stopListener() {
+	instance.Signal("plumb-video", syscall.SIGTERM)
+	for deadline := time.Now().Add(5 * time.Second); listening() && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
 	}
 }
 
@@ -698,12 +741,18 @@ func startPlumber(scratch string) (stop func(), err error) {
 	}
 }
 
-// startListening runs decks listen with flags, and rofi answering picks in turn.
-func startListening(t *testing.T, flags []string, picks ...string) *exec.Cmd {
+// answerPicks has rofi answer picks in turn.
+func answerPicks(t *testing.T, picks ...string) {
 	t.Helper()
 	if err := os.WriteFile(rofiPicks, []byte(strings.Join(picks, "\n")+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// startListening runs decks listen with flags, and rofi answering picks in turn.
+func startListening(t *testing.T, flags []string, picks ...string) *exec.Cmd {
+	t.Helper()
+	answerPicks(t, picks...)
 	listener, _ := startDecks(t, append([]string{"listen"}, flags...)...)
 	t.Cleanup(func() {
 		if listener.ProcessState == nil {
@@ -874,6 +923,20 @@ func send(t *testing.T, deck string, command ...any) json.RawMessage {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// filmOf links a test video into a folder with a .nfo, making it the film "Film (1999)".
+func filmOf(t *testing.T, name string) string {
+	t.Helper()
+	film := filepath.Join(t.TempDir(), "film"+filepath.Ext(name))
+	if err := os.Symlink(video(name), film); err != nil {
+		t.Fatal(err)
+	}
+	nfo := "<movie><title>Film</title><year>1999</year></movie>"
+	if err := os.WriteFile(filepath.Join(filepath.Dir(film), "film.nfo"), []byte(nfo), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return film
 }
 
 func title(t *testing.T, deck string) string { t.Helper(); return expand(t, deck, "title") }

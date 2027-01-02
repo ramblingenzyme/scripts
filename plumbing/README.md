@@ -1,6 +1,6 @@
 # plumbing
 
-A [plan9port](https://9fans.github.io/plan9port/) plumber setup for niri: highlight or copy some text, press a key, and it opens in the right program. URLs go to mpv or firefox, file paths to zathura, epy or feh, directories to a terminal. While streaming, video URLs go to a deck picker instead (`decks listen` in `../stream`, which holds the plumber's `video` port).
+A [plan9port](https://9fans.github.io/plan9port/) plumber setup for niri: highlight or copy some text, press a key, and it opens in the right program. URLs go to mpv or firefox, file paths to zathura, epy or feh, directories to a terminal. While streaming or with a deck open, video URLs go to a deck picker instead (`decks listen` in `../stream`, which holds the plumber's `video` port).
 
 - `plumbing`: the plumber's rules
 - `install`: links the rules to `~/lib/plumbing` and restarts the `plumb-selection` service; run by the repo's `install`

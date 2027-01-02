@@ -28,7 +28,9 @@ Loading (a video is a URL or a file path; with none given, each clipboard line i
   decks queue <deck> [video...]   append to the deck's playlist
   decks listen [--while <pid>]    ask in rofi which deck gets each video plumbed to the video port,
                                   until both decks quit (started before them, it waits for one), or
-                                  with --while, until process pid exits instead
+                                  with --while, until process pid exits instead, taking over from a
+                                  listener already running once that one stops. Opening a deck starts
+                                  a plain one if none is running
 
 Playlist (entries are numbered as in ` + "`decks status`" + `):
   decks next <deck>               skip to the deck's next entry
@@ -44,7 +46,7 @@ On air:
   decks swap                      put the off-air deck live
   decks swap-after                swap when the live deck's current video ends
   decks title on|off|toggle       show each deck's video and chapter title over its picture; off until
-                                  turned on
+                                  turned on, and t on a deck toggles it
 
 Info:
   decks [status]                  show each deck's state and playlist
@@ -112,7 +114,7 @@ func run(ctx context.Context, args []string) error {
 		return listen(ctx, decksQuit())
 	case len(args) == 3 && args[0] == "listen" && args[1] == "--while" && isNumber(args[2]):
 		pid, _ := strconv.Atoi(args[2])
-		return listen(ctx, exited(pid))
+		return listenWhile(ctx, pid)
 	case len(args) < 2 || !isDeck(args[1]):
 		return errUsage
 	}
@@ -120,9 +122,9 @@ func run(ctx context.Context, args []string) error {
 	command, deck, rest := args[0], args[1], args[2:]
 	switch {
 	case command == "load":
-		return loadTitled(ctx, deck, true, rest)
+		return load(ctx, deck, true, rest)
 	case command == "queue":
-		return loadTitled(ctx, deck, false, rest)
+		return load(ctx, deck, false, rest)
 	case command == "clear" && len(rest) == 0:
 		return do(deck, "playlist-clear")
 	case command == "loop" && len(rest) == 1 && (rest[0] == "on" || rest[0] == "off"):
@@ -156,61 +158,53 @@ func run(ctx context.Context, args []string) error {
 
 // --- loading ---
 
-// loadTitled loads videos, then waits for their titles; the videos are in the playlist by then.
-func loadTitled(ctx context.Context, deck string, replace bool, videos []string) error {
-	targets, err := load(ctx, deck, replace, videos)
-	if err != nil {
-		return err
-	}
-	return fetchTitles(ctx, deck, targets)
-}
-
-// load returns the videos as mpv has them: the clipboard's if none were given, paths made absolute.
-func load(ctx context.Context, deck string, replace bool, videos []string) ([]string, error) {
+// load takes the videos from the clipboard if none are given.
+func load(ctx context.Context, deck string, replace bool, videos []string) error {
 	if replace {
 		onAir, err := liveDeck()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if onAir == deck {
-			return nil, fmt.Errorf("deck %s is live; load deck %s or swap first", deck, otherDeck(deck))
+			return fmt.Errorf("deck %s is live; load deck %s or swap first", deck, otherDeck(deck))
 		}
 	}
 	if len(videos) == 0 {
 		var err error
 		if videos, err = clipboardLines(); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	targets := make([]string, len(videos))
 	for i, video := range videos { // all checked before any is queued
 		var err error
 		if targets[i], err = toMPVTarget(video); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
 	if !isRunning(deck) {
 		if err := launch(ctx, deck); err != nil {
-			return nil, err
+			return err
 		}
+		startListener()
 	}
 	mode := "append-play" // on an idle deck plain append only lists the video, it doesn't load it
 	if replace {
 		if err := set(deck, "pause", true); err != nil {
-			return nil, err
+			return err
 		}
 		mode = "replace"
 	}
 	if err := do(deck, "loadfile", targets[0], mode); err != nil {
-		return nil, err
+		return err
 	}
 	for _, target := range targets[1:] {
 		if err := do(deck, "loadfile", target, "append"); err != nil {
-			return nil, err
+			return err
 		}
 	}
-	return targets, nil
+	return nil
 }
 
 func toMPVTarget(video string) (string, error) {
@@ -271,7 +265,7 @@ func launch(ctx context.Context, deck string) error {
 			return err
 		}
 		if showing {
-			args = append(args, "--profile="+titleProfile)
+			args = append(args, "--script-opts-append="+titleOption+"=yes")
 		}
 	}
 	mpv := exec.Command(mpvCommand[0], args...)
@@ -493,8 +487,8 @@ func restore(deck string, volume float64) error {
 	return set(deck, "volume", volume)
 }
 
-// titleProfile is the mpv profile holding the title's text; restoring it takes the title off.
-const titleProfile = "deck-title"
+// titleOption is the script-opt that has the mpv config's titles.lua show the title.
+const titleOption = "titles-show"
 
 // showTitles sets both decks, so the title stays on or off through a swap.
 func showTitles(on bool) error {
@@ -504,14 +498,8 @@ func showTitles(on bool) error {
 			continue
 		}
 		running = true
-		showing, err := showsTitle(deck)
-		if err != nil {
-			return err
-		}
-		if showing == on {
-			continue
-		}
-		if err := do(deck, "apply-profile", titleProfile, map[bool]string{true: "apply", false: "restore"}[on]); err != nil {
+		value := map[bool]string{true: "yes", false: "no"}[on]
+		if err := do(deck, "change-list", "script-opts", "append", titleOption+"="+value); err != nil {
 			return err
 		}
 	}
@@ -536,8 +524,8 @@ func toggleTitles() error {
 }
 
 func showsTitle(deck string) (bool, error) {
-	overlay, err := get[string](deck, "osd-msg1")
-	return overlay != "", err
+	options, err := get[map[string]string](deck, "script-opts")
+	return options[titleOption] == "yes", err
 }
 
 // swapAfter waits in the foreground; kill it to cancel.
@@ -618,14 +606,18 @@ func status() error {
 		if err != nil {
 			return err
 		}
-		titles, err := storedTitles(deck)
+		// The mpv config's titles.lua titles what hasn't played yet. Read from the top: mpv fails on a path
+		// under user-data that nothing has set.
+		userData, err := get[struct {
+			Titles map[string]string `json:"titles"`
+		}](deck, "user-data")
 		if err != nil {
 			return err
 		}
 		for i, entry := range playlist {
 			cursor := map[bool]string{true: ">", false: " "}[entry.Current]
 			label := entry.Filename
-			if title := cmp.Or(entry.Title, titles[titleKey(entry.Filename)]); title != "" {
+			if title := cmp.Or(entry.Title, userData.Titles[entry.Filename]); title != "" {
 				label = title + " · " + entry.Filename
 			}
 			fmt.Printf("   %s %d. %s\n", cursor, i+1, label)

@@ -17,7 +17,41 @@ import (
 	"github.com/ramblingenzyme/scripts/internal/rofi"
 )
 
-const deckPollInterval = 2 * time.Second
+const (
+	deckPollInterval = 2 * time.Second
+	lockPollInterval = 250 * time.Millisecond // short, as videos plumbed between listeners miss the decks
+)
+
+// startListener runs decks listen detached. If a listener is already running, the new one finds the
+// port locked and exits.
+func startListener() {
+	path, err := os.Executable()
+	if err == nil {
+		listener := exec.Command(path, "listen")
+		listener.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err = listener.Start(); err == nil {
+			go listener.Wait() // reaped, as a listener that opens a deck outlives the one it starts here
+		}
+	}
+	if err != nil { // not returned: the deck is open and can still take its videos
+		notify("decks: listen failed", err.Error())
+	}
+}
+
+// listenWhile listens until process pid exits, first waiting out any listener already running: one
+// started by opening a deck stops with the decks, which may be long before pid does.
+func listenWhile(ctx context.Context, pid int) error {
+	done := exited(pid)
+	for !done() {
+		if err := listen(ctx, done); !errors.Is(err, instance.ErrRunning) {
+			return err
+		}
+		if err := sleep(ctx, lockPollInterval); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // listen queues every video plumbed to the video port until done, asked every deckPollInterval,
 // reports true. While it holds the port, the plumber delivers there instead of running the rule's
@@ -128,14 +162,11 @@ func queuePlumbed(ctx context.Context, video string) error {
 		openInMPV(video)
 		return nil
 	}
-	if _, err := load(ctx, deck, false, []string{video}); err != nil {
+	if err := load(ctx, deck, false, []string{video}); err != nil {
 		return err
 	}
 	count, _ := get[int](deck, "playlist-count")
-	go func() { // the lookup takes seconds, and the next video's picker shouldn't wait for it
-		title, _ := fetchTitle(ctx, deck, video)
-		notify(fmt.Sprintf("queued on %s (%d in playlist)", deck, count), cmp.Or(title, video))
-	}()
+	notify(fmt.Sprintf("queued on %s (%d in playlist)", deck, count), video)
 	return nil
 }
 
