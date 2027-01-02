@@ -32,7 +32,10 @@ var pageAddress = cmp.Or(os.Getenv("DECKS_PAGE"), "0.0.0.0:8890") // the tests s
 // queue, reorder, remove and scrub.
 var pageCommands = map[string]bool{
 	"live a": true, "live b": true, "next a": true, "next b": true, "prev a": true, "prev b": true,
-	"swap": true, "swap-after": true, "end-after": true, "end-after --hibernate": true, "end-after --cancel": true,
+	"loop a on": true, "loop a off": true, "loop b on": true, "loop b off": true,
+	"title a on": true, "title a off": true, "title b on": true, "title b off": true,
+	"swap": true, "swap-after": true, "end-after": true, "end-after --hibernate": true,
+	"end-after --playlist": true, "end-after --playlist --hibernate": true, "end-after --cancel": true,
 }
 
 // commandGrace is how long a command from the page has to fail. swap-after and end-after make their
@@ -270,6 +273,8 @@ type deckState struct {
 
 	Playlist []playlistEntry `json:"playlist"`
 	Looping  bool            `json:"looping"`
+
+	ShowsTitle bool `json:"showsTitle"`
 }
 
 // readState leaves out what it can't read, such as a deck closing meanwhile; the page asks again soon.
@@ -288,6 +293,7 @@ func readState() pageState {
 		s.Duration, _ = get[float64](deck, "duration")
 		s.Playlist, _ = readPlaylist(deck)
 		s.Looping, _ = isLooping(deck)
+		s.ShowsTitle, _ = showsTitle(deck)
 		state.Decks[deck] = s
 	}
 	return state

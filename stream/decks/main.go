@@ -54,8 +54,9 @@ On air:
                                   black, hold it for 15 s, stop the stream, and hibernate. Follows a swap
                                   made while it waits. For the playlist, looping is off until it's done
   decks end-after --cancel        call off a waiting end-after or swap-after
-  decks title on|off|toggle       show each deck's video and chapter title over its picture; off until
-                                  turned on, and t on a deck toggles it
+  decks title <deck> on|off       show the deck's video and chapter title over its picture; off until
+                                  turned on, and t on the deck toggles it
+  decks title on|off|toggle       the same for both decks
 
 Info:
   decks [status]                  show each deck's state and playlist
@@ -146,6 +147,8 @@ func run(ctx context.Context, args []string) error {
 		return do(deck, "playlist-clear")
 	case command == "loop" && len(rest) == 1 && (rest[0] == "on" || rest[0] == "off"):
 		return set(deck, "loop-playlist", map[string]string{"on": "inf", "off": "no"}[rest[0]])
+	case command == "title" && len(rest) == 1 && (rest[0] == "on" || rest[0] == "off"):
+		return showTitle(deck, rest[0] == "on")
 	case command == "next" && len(rest) == 0:
 		return moveOn(deck, "playlist-next")
 	case command == "prev" && len(rest) == 0:
@@ -276,15 +279,6 @@ func launch(ctx context.Context, deck string) error {
 	args := append(mpvCommand[1:],
 		"--input-ipc-server="+socketPath(deck),
 		"--title=deck "+deck+"${?media-title: · ${media-title}}")
-	if other := otherDeck(deck); isRunning(other) { // so a swap doesn't drop or bring back the title
-		showing, err := showsTitle(other)
-		if err != nil {
-			return err
-		}
-		if showing {
-			args = append(args, "--script-opts-append="+titleOption+"=yes")
-		}
-	}
 	mpv := exec.Command(mpvCommand[0], args...)
 	mpv.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := mpv.Start(); err != nil {
@@ -524,7 +518,11 @@ func restore(deck string, volume float64) error {
 // titleOption is the script-opt that has the mpv config's titles.lua show the title.
 const titleOption = "titles-show"
 
-// showTitles sets both decks, so the title stays on or off through a swap.
+func showTitle(deck string, on bool) error {
+	value := map[bool]string{true: "yes", false: "no"}[on]
+	return do(deck, "change-list", "script-opts", "append", titleOption+"="+value)
+}
+
 func showTitles(on bool) error {
 	running := false
 	for _, deck := range decks {
@@ -532,8 +530,7 @@ func showTitles(on bool) error {
 			continue
 		}
 		running = true
-		value := map[bool]string{true: "yes", false: "no"}[on]
-		if err := do(deck, "change-list", "script-opts", "append", titleOption+"="+value); err != nil {
+		if err := showTitle(deck, on); err != nil {
 			return err
 		}
 	}
@@ -543,7 +540,9 @@ func showTitles(on bool) error {
 	return nil
 }
 
+// toggleTitles hides both decks' titles if either shows.
 func toggleTitles() error {
+	anyShowing := false
 	for _, deck := range decks {
 		if !isRunning(deck) {
 			continue
@@ -552,9 +551,9 @@ func toggleTitles() error {
 		if err != nil {
 			return err
 		}
-		return showTitles(!showing) // the decks always match, so the first one running decides
+		anyShowing = anyShowing || showing
 	}
-	return errors.New("no deck is running")
+	return showTitles(!anyShowing)
 }
 
 func showsTitle(deck string) (bool, error) {

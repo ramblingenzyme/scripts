@@ -37,8 +37,14 @@
   .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   #end.sure { color: #000; background: var(--live); border-color: var(--live); font-weight: 600; }
   label { display: flex; gap: 10px; align-items: center; min-height: 44px; cursor: pointer; }
-  input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--text); }
-  #waiting { display: flex; gap: 16px; align-items: center; justify-content: space-between; min-height: 56px; padding-left: 16px; border: 1px solid var(--faint); border-radius: 6px; }
+  .options { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: center; }
+  .end { display: grid; grid-template-columns: minmax(0, 1fr); }
+  .end > * { grid-area: 1 / 1; }
+  #ending { padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+  #ending[hidden] { display: grid !important; visibility: hidden; }
+  @media (max-width: 899px) { #ending { grid-template-columns: minmax(0, 1fr); gap: 4px; } }
+  input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-color: var(--text); }
+  #waiting { display: flex; gap: 16px; align-items: center; justify-content: space-between; min-height: 56px; padding: 8px 8px 8px 16px; border: 1px solid var(--faint); border-radius: 6px; }
   .playlists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 24px 16px; margin-top: 8px; }
   h2 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
   .deck-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
@@ -52,7 +58,7 @@
   .handle { min-height: 44px; width: 44px; padding: 0; color: var(--faint); background: none; border: 0; cursor: grab; touch-action: none; }
   .remove { min-height: 44px; width: 44px; padding: 0; font-size: 20px; color: var(--faint); background: none; border: 0; }
   .dragged { background: var(--raised); }
-  form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  form { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; margin-top: 8px; }
   form button { min-height: 44px; }
   input[type=url], input[type=search] { width: 100%; height: 44px; padding: 0 12px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
   input::placeholder { color: var(--faint); opacity: 1; }
@@ -61,7 +67,7 @@
   .place button { min-height: 44px; padding: 4px 14px; }
   #place { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; color: var(--faint); }
   #filter { flex: 0 1 260px; }
-  #inside { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr)); column-gap: 24px; }
+  #library { max-width: 900px; } /* or the buttons end up far from the titles */
   #inside li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; white-space: normal; overflow-wrap: anywhere; color: var(--text); }
   #inside small { display: block; color: var(--faint); }
   #inside button { min-height: 44px; padding: 4px 14px; }
@@ -103,12 +109,23 @@
     <button id="swap" disabled>Swap now</button>
     <button id="swap-after" disabled>Swap after this video</button>
   </div>
-  <div class="controls" id="ending">
+  <div class="end">
+  <div class="controls" id="ending" role="group" aria-label="End the stream">
     <button id="end" disabled>End stream after this video</button>
-    <label><input type="checkbox" id="hibernate"> Then hibernate the desktop</label>
+    <div class="options">
+      <label><input type="radio" name="after" id="after-video" checked> After this video</label>
+      <label><input type="radio" name="after" id="after-playlist"> After the playlist</label>
+      <label><input type="checkbox" id="hibernate"> Then hibernate</label>
+    </div>
   </div>
   <!-- Takes the place of the row above, so nothing moves under a finger. -->
   <div id="waiting" role="status" hidden><span id="waiting-for"></span><button id="cancel">Cancel</button></div>
+  </div>
+  <form id="add">
+    <input type="url" id="link" required placeholder="Paste a link to queue" aria-label="Link to queue" autocomplete="off">
+    <button type="button" id="queue-a" aria-label="Queue the link on deck a">On a</button>
+    <button type="button" id="queue-b" aria-label="Queue the link on deck b">On b</button>
+  </form>
   <div class="playlists">
     <section>
       <div class="deck-head">
@@ -116,8 +133,11 @@
         <button id="prev-a" aria-label="Previous video on deck a" disabled>Previous</button>
         <button id="next-a" aria-label="Next video on deck a" disabled>Next</button>
       </div>
+      <div class="options">
+        <label><input type="checkbox" id="loop-a" aria-label="Loop deck a" disabled> Loop</label>
+        <label><input type="checkbox" id="title-a" aria-label="Show titles on deck a" disabled> Show titles</label>
+      </div>
       <ol id="list-a"></ol>
-      <form id="queue-a"><input type="url" name="link" required placeholder="Paste a link" aria-label="Link to queue on deck a" autocomplete="off"><button>Queue on a</button></form>
     </section>
     <section>
       <div class="deck-head">
@@ -125,8 +145,11 @@
         <button id="prev-b" aria-label="Previous video on deck b" disabled>Previous</button>
         <button id="next-b" aria-label="Next video on deck b" disabled>Next</button>
       </div>
+      <div class="options">
+        <label><input type="checkbox" id="loop-b" aria-label="Loop deck b" disabled> Loop</label>
+        <label><input type="checkbox" id="title-b" aria-label="Show titles on deck b" disabled> Show titles</label>
+      </div>
       <ol id="list-b"></ol>
-      <form id="queue-b"><input type="url" name="link" required placeholder="Paste a link" aria-label="Link to queue on deck b" autocomplete="off"><button>Queue on b</button></form>
     </section>
   </div>
   <details id="library">
@@ -195,6 +218,8 @@ const waitingText = {
   'swap-after': 'Swapping when this video ends.',
   'end-after': 'Ending the stream when this video ends.',
   'end-after --hibernate': 'Ending the stream and hibernating when this video ends.',
+  'end-after --playlist': 'Ending the stream when the playlist ends.',
+  'end-after --playlist --hibernate': 'Ending the stream and hibernating when the playlist ends.',
 }
 
 function clock(seconds) {
@@ -217,6 +242,7 @@ function show(state) {
   $('next').textContent = next?.title ? `Off air: ${next.title}` : `Deck ${nextDeck} has nothing loaded.`
   showOffAir(nextDeck, next)
   for (const deck of ['a', 'b']) showPlaylist(deck, state.decks[deck], deck === state.live)
+  for (const deck of ['a', 'b']) showOptions(deck, state)
   $('going-live').hidden = Boolean(onAir)
   $('swapping').hidden = !onAir
   for (const deck of ['a', 'b']) $(`live-${deck}`).disabled = !state.decks[deck]?.title || running
@@ -226,6 +252,17 @@ function show(state) {
   $('ending').hidden = Boolean(state.waiting)
   $('waiting').hidden = !state.waiting
   $('waiting-for').textContent = waitingText[state.waiting] ?? state.waiting
+}
+
+function showOptions(name, { decks, live, waiting }) {
+  const deck = decks[name], loop = $(`loop-${name}`), title = $(`title-${name}`)
+  if (!running) { // or it would undo the tap being sent
+    loop.checked = Boolean(deck?.looping)
+    title.checked = Boolean(deck?.showsTitle)
+  }
+  title.disabled = !deck || running
+  // Looping again would keep the stream's end from ever coming.
+  loop.disabled = !deck || running || live === name && waiting.includes('--playlist')
 }
 
 // --- playlists ---
@@ -318,10 +355,14 @@ async function queue(what, button) {
   return queued
 }
 
-for (const deck of ['a', 'b']) $(`queue-${deck}`).onsubmit = async event => {
+for (const deck of ['a', 'b']) $(`queue-${deck}`).onclick = async () => {
+  const link = $('link').value
+  if (!$('add').reportValidity() || !await queue({ deck, link }, $(`queue-${deck}`))) return
+  if ($('link').value === link) $('add').reset() // else another was pasted meanwhile
+}
+$('add').onsubmit = event => {
   event.preventDefault()
-  const form = event.target
-  if (await queue({ deck, link: form.link.value }, form.querySelector('button'))) form.reset()
+  $('queue-a').focus() // Enter doesn't say which deck
 }
 
 // --- videos on the desktop ---
@@ -512,7 +553,7 @@ async function poll() {
     return state
   } catch {
     // Old state with working buttons would be worse than none.
-    for (const button of document.querySelectorAll('.controls button, .deck-head button, #off-air button, #scrub')) button.disabled = true
+    for (const button of document.querySelectorAll('.controls button, .deck-head button, .playlists .options input, #off-air button, #scrub')) button.disabled = true
     showError("Can't reach the desktop. Either it's off, or OBS is closed.")
     unreachable = true
   }
@@ -533,6 +574,11 @@ async function run(command) {
 
 for (const deck of ['a', 'b']) for (const step of ['prev', 'next']) $(`${step}-${deck}`).onclick = () => run(`${step} ${deck}`)
 
+for (const deck of ['a', 'b']) for (const option of ['loop', 'title']) {
+  const box = $(`${option}-${deck}`)
+  box.onchange = () => run(`${option} ${deck} ${box.checked ? 'on' : 'off'}`)
+}
+
 for (const deck of ['a', 'b']) $(`live-${deck}`).onclick = async () => {
   const state = await run(`live ${deck}`)
   // niri has no cast to put a deck on until something captures it.
@@ -548,14 +594,16 @@ let sureTimer
 function setSure(sure) {
   clearTimeout(sureTimer)
   $('end').classList.toggle('sure', sure)
-  $('end').textContent = sure ? 'Tap again to end it' : 'End stream after this video'
+  $('end').textContent = sure ? 'Tap again to end it' : `End stream after ${$('after-playlist').checked ? 'the playlist' : 'this video'}`
   if (sure) sureTimer = setTimeout(setSure, 4000, false)
 }
 $('end').onclick = () => {
   const sure = $('end').classList.contains('sure')
   setSure(!sure)
-  if (sure) run($('hibernate').checked ? 'end-after --hibernate' : 'end-after')
+  if (sure) run('end-after' + ($('after-playlist').checked ? ' --playlist' : '') + ($('hibernate').checked ? ' --hibernate' : ''))
 }
+$('after-video').onchange = $('after-playlist').onchange = () => setSure(false)
+setSure(false) // a reload can keep the choice made before it
 
 $('hibernate').checked = localStorage.hibernate === 'true'
 $('hibernate').onchange = () => { localStorage.hibernate = $('hibernate').checked }

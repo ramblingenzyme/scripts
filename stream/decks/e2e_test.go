@@ -556,16 +556,24 @@ func TestTitleOverlay(t *testing.T) {
 	waitUntil(t, func() bool { return overlay(t, "a") == "clip1.mp4" })
 	runDecks(t, "next", "a")
 	waitUntil(t, func() bool { return overlay(t, "a") == "clip2.mp4" })
-	runDecks(t, "load", "b", video("clip3.mp4")) // launched later, it matches deck a
-	waitUntil(t, func() bool { return overlay(t, "b") == "clip3.mp4" })
+	runDecks(t, "load", "b", video("clip3.mp4"))
+	time.Sleep(300 * time.Millisecond)
+	assertEqual(t, overlay(t, "b"), "") // each deck has its own setting
 	runDecks(t, "title", "off")
 	waitUntil(t, func() bool { return overlay(t, "a")+overlay(t, "b") == "" })
 	runDecks(t, "title", "toggle")
 	waitUntil(t, func() bool { return overlay(t, "a")+overlay(t, "b") == "clip2.mp4clip3.mp4" })
 	runDecks(t, "title", "toggle")
 	waitUntil(t, func() bool { return overlay(t, "a")+overlay(t, "b") == "" })
-	send(t, "a", "keypress", "t") // pressed on one deck, it sets both
-	waitUntil(t, func() bool { return overlay(t, "a")+overlay(t, "b") == "clip2.mp4clip3.mp4" })
+	runDecks(t, "title", "b", "on")
+	waitUntil(t, func() bool { return overlay(t, "b") == "clip3.mp4" })
+	assertEqual(t, overlay(t, "a"), "")
+	runDecks(t, "title", "toggle") // either showing, it hides both
+	waitUntil(t, func() bool { return overlay(t, "a")+overlay(t, "b") == "" })
+	send(t, "a", "keypress", "t")
+	waitUntil(t, func() bool { return overlay(t, "a") == "clip2.mp4" })
+	time.Sleep(300 * time.Millisecond)
+	assertEqual(t, overlay(t, "b"), "")
 }
 
 func TestOverlayWaitsForVideo(t *testing.T) {
@@ -850,6 +858,14 @@ func TestPageControls(t *testing.T) {
 	code, _ = page.run("next b")
 	assertEqual(t, code, http.StatusOK)
 	waitUntil(t, func() bool { return page.state().Decks["b"].Playlist[1].Current })
+
+	code, _ = page.run("loop b on")
+	assertEqual(t, code, http.StatusOK)
+	code, _ = page.run("title b on")
+	assertEqual(t, code, http.StatusOK)
+	now = page.state()
+	assert(t, now.Decks["b"].Looping && now.Decks["b"].ShowsTitle, "deck b loops and shows its title")
+	assert(t, !now.Decks["a"].Looping && !now.Decks["a"].ShowsTitle, "deck a doesn't")
 
 	code, _ = page.run("swap")
 	assertEqual(t, code, http.StatusOK)
