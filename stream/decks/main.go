@@ -29,8 +29,9 @@ Loading (a video is a URL or a file path; with none given, each clipboard line i
   decks listen [--while <pid>]    ask in rofi which deck gets each video plumbed to the video port,
                                   until both decks quit (started before them, it waits for one), or
                                   with --while, until process pid exits instead, taking over from a
-                                  listener already running once that one stops. Opening a deck starts
-                                  a plain one if none is running
+                                  listener already running once that one stops. Meanwhile MediaMTX plays
+                                  OBS's recording output at :8889/live/. Opening a deck starts a plain one
+                                  if none is running
 
 Playlist (entries are numbered as in ` + "`decks status`" + `):
   decks next <deck>               skip to the deck's next entry

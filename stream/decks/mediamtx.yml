@@ -1,0 +1,20 @@
+# Passes OBS's recording output on to browsers on the home network, at http://<this machine>:8889/live/.
+# Without a password by choice, but only this machine can publish.
+rtspAddress: 127.0.0.1:8554
+rtspTransports: [tcp]
+webrtcAddress: 0.0.0.0:8889
+webrtcLocalUDPAddress: 0.0.0.0:8189
+rtmp: no
+hls: no
+srt: no
+moq: no
+authInternalUsers:
+  - user: any
+    permissions:
+      - action: read
+  - user: any
+    ips: [127.0.0.1]
+    permissions:
+      - action: publish
+paths:
+  live:

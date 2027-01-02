@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Installs what decks needs beside it: the OBS plugin it stops the stream through, built into OBS's
-# per-user plugin directory, which OBS loads the next time it starts.
+# per-user plugin directory, which OBS loads the next time it starts, and MediaMTX, which Void doesn't
+# package, from its GitHub release.
 set -euo pipefail
 cd "$(dirname "$(realpath "$0")")"
 
@@ -15,3 +16,17 @@ mkdir -p "$(dirname "$plugin")"
 # Moved into place: overwriting the file a running OBS has mapped would crash it.
 cc -std=gnu17 -Wall -Wextra -O2 -shared -fPIC -I/usr/include/obs -o "$plugin.new" obs-control/obs-control.c
 mv "$plugin.new" "$plugin"
+
+# To upgrade, change both; the checksum is in the release's checksums.sha256.
+mediamtx_version=v1.23.0
+mediamtx_sha256=cd82c51ba450f2a495a54e3a2780c63cfe06fc2686ef453171b71759f1c30bbc
+if [[ $(~/.local/bin/mediamtx --version 2>/dev/null) != "$mediamtx_version" ]]; then
+  download=$(mktemp -d)
+  trap 'rm -r "$download"' EXIT
+  curl -fsSL -o "$download/mediamtx.tar.gz" \
+    "https://github.com/bluenviron/mediamtx/releases/download/$mediamtx_version/mediamtx_${mediamtx_version}_linux_amd64.tar.gz"
+  sha256sum --check --quiet <<<"$mediamtx_sha256  $download/mediamtx.tar.gz"
+  tar -xzf "$download/mediamtx.tar.gz" -C "$download" mediamtx
+  install -D "$download/mediamtx" ~/.local/bin/mediamtx
+  echo "stream: installed MediaMTX $mediamtx_version"
+fi

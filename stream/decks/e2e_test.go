@@ -7,7 +7,7 @@ package main
 // own client (mpv.go), but never call decks' commands directly.
 //
 // Safe to run while live: decks get their own runtime dir and plumber namespace, and niri, wl-paste,
-// notify-send, rofi, yt-dlp, loginctl, pkill, dbus-send and mpv are fakes on PATH (the mpv fake
+// notify-send, rofi, yt-dlp, loginctl, pkill, dbus-send, mediamtx and mpv are fakes on PATH (the mpv fake
 // runs the real one without video or audio output), so the real cast, clipboard and plumber are never
 // touched, and nothing hibernates. Needs mpv, ffmpeg and plan9port; skipped with -short.
 
@@ -24,6 +24,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -94,6 +95,12 @@ echo "${0##*/} $*" >> "$CALL_LOG"
 // The dbus-send fake is logind's answer to whether it can hibernate.
 const fakeDBusSend = `#!/bin/sh
 echo "   $CAN_HIBERNATE"
+`
+
+// The mediamtx fake only runs, leaving its PID.
+const fakeMediaMTX = `#!/bin/sh
+echo $$ >> "$XDG_RUNTIME_DIR/mediamtx.pids"
+exec sleep 100
 `
 
 const plan9 = "/usr/lib/plan9/bin/"
@@ -685,6 +692,8 @@ func TestListenWhile(t *testing.T) {
 	}
 	t.Cleanup(func() { obs.Process.Kill(); obs.Wait() })
 	runDecks(t, "load", "a", video("long.mp4"))
+	_, err := os.Stat(viewerPIDs())
+	assert(t, os.IsNotExist(err), "the deck's own listener runs no MediaMTX")
 	listener := startListening(t, []string{"--while", fmt.Sprint(obs.Process.Pid)}, "0", "0")
 	plumbVideo(t, video("clip1.mp4")) // queued once: the listener opening deck a started has the port
 	waitUntil(t, func() bool { return len(names(t, "a")) == 2 })
@@ -693,9 +702,19 @@ func TestListenWhile(t *testing.T) {
 	// The deck's listener has stopped and this one taken over, so it can open a deck again.
 	plumbVideo(t, video("clip2.mp4"))
 	waitUntil(t, func() bool { return isRunning("a") && len(names(t, "a")) == 1 })
+	started, err := os.ReadFile(viewerPIDs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewer, err := strconv.Atoi(strings.TrimSpace(string(started))) // fails on two lines, had it restarted
+	if err != nil {
+		t.Fatal(err)
+	}
+	assert(t, syscall.Kill(viewer, 0) == nil, "MediaMTX runs through the takeover")
 	obs.Process.Kill()
 	obs.Wait()
 	assertEqual(t, waitExit(t, listener), 0)
+	waitUntil(t, func() bool { return syscall.Kill(viewer, 0) != nil }) // it goes with OBS
 	quitDecks()
 }
 
@@ -788,6 +807,7 @@ func setup(scratch string) error {
 	for name, body := range map[string]string{
 		"niri": fakeNiri, "wl-paste": fakeWlPaste, "notify-send": "#!/bin/sh\n", "mpv": fmt.Sprintf(fakeMPV, realMPV), "rofi": fakeRofi,
 		"yt-dlp": fakeYtDlp, "loginctl": logCall, "pkill": logCall, "dbus-send": fakeDBusSend,
+		"mediamtx": fakeMediaMTX,
 	} {
 		if err := os.WriteFile(filepath.Join(fakes, name), []byte(body), 0o755); err != nil {
 			return err
@@ -800,7 +820,7 @@ func setup(scratch string) error {
 	} {
 		os.Setenv(name, value)
 	}
-	for _, name := range []string{"niri", "loginctl", "pkill"} {
+	for _, name := range []string{"niri", "loginctl", "pkill", "mediamtx"} {
 		if path, _ := exec.LookPath(name); path != filepath.Join(fakes, name) {
 			return fmt.Errorf("fake %s is not first on PATH; refusing to run against the real one", name)
 		}
@@ -852,6 +872,7 @@ func fresh(t *testing.T) {
 	t.Helper()
 	quitDecks()
 	stopListener()
+	os.Remove(viewerPIDs())
 	os.Remove(niriCast)
 	os.Remove(callLog)
 	if err := os.WriteFile(niriLog, nil, 0o644); err != nil {
@@ -955,6 +976,9 @@ func calls() string {
 	log, _ := os.ReadFile(callLog)
 	return string(log)
 }
+
+// viewerPIDs is where the mediamtx fake leaves the PID of each time it was started.
+func viewerPIDs() string { return filepath.Join(runtimeDir, "mediamtx.pids") }
 
 // answerPicks has rofi answer picks in turn.
 func answerPicks(t *testing.T, picks ...string) {

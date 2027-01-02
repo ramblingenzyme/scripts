@@ -39,8 +39,12 @@ func startListener() {
 }
 
 // listenWhile listens until process pid exits, first waiting out any listener already running: one
-// started by opening a deck stops with the decks, which may be long before pid does.
+// started by opening a deck stops with the decks, which may be long before pid does. The viewer runs
+// throughout, rather than with whichever listener has the port, as changing over would cut it off.
 func listenWhile(ctx context.Context, pid int) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	startViewer(ctx)
 	done := exited(pid)
 	for !done() {
 		if err := listen(ctx, done); !errors.Is(err, instance.ErrRunning) {
