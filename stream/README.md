@@ -1,27 +1,42 @@
 # stream
 
-Streaming to Kick with two mpv decks on niri's dynamic cast.
+Streaming with two mpv decks, a and b, swapped on niri's dynamic cast.
 
-- `stream [dirs]`: pick videos in yazi, trim the video and subtitle lists in `$EDITOR`, fetch the subtitles, then run `start_stream`
-- `start_stream FILE`: loads deck a, runs `start_studio`, then puts deck a on the next empty workspace, and live once OBS captures. If a deck already has videos, it asks which deck gets the new ones, replacing nothing, stops there if OBS is up, and otherwise puts the deck that had videos live
-- `load_list [--queue] DECK FILE`: loads a deck with a list's videos, paused and looping, starting the deck if needed, or with `--queue` adds them to its playlist; the launcher's deck menus run it on the lists `stream` leaves in `/tmp`
-- `start_studio`: opens OBS beside the Kick dashboard and chat in qutebrowser, 75% and 25%, on an empty workspace, and runs `decks listen` for as long as OBS does, so plumbed videos still reach the picker once the decks quit
-- `decks/`: the two decks: load, swap live, loop, `decks title on|off|toggle`, or `t` on a deck, to show video and chapter titles over the picture (off by default; films with a `.nfo` show no chapters), `decks status` with each video's URL or path after its title, which the dotfiles' `titles.lua` mpv script looks up once it's queued, and `decks listen` for plumbed videos, which opening a deck starts. It can open a deck itself, and exits once the decks quit, or with `--while PID` once that process does, after waiting for any listener already running to stop. A deck launched while the other runs opens on its workspace
-- `play [mpv args]`: plays the clipboard, a URL or path, in mpv
-- `cast-audio/`: relinks the audio of the window the dynamic cast shows to the `obs-audio` sink, and back when the cast moves on or stops, so you hear it through OBS's monitor
-  - relinks rather than moves streams: EasyEffects moves any stream moved off its sink straight back, but leaves links alone
-  - finds the audio by the window's PID; for XWayland windows, most games, rofi asks which stream is theirs
-  - keeps the window's program on air while cast: streams it opens or starts playing later, and ones WirePlumber or EasyEffects relink to their usual sink, as on a track change
-  - leaves streams already on `obs-audio`, like the decks', alone
-- `services/cast-audio`: runs `cast-audio` under the per-user runsvdir once niri is up; logs in `~/.local/state/cast-audio`
-- `services/obs-monitor`: plays `obs-audio` through your speakers, so you hear what's on air, in place of OBS's monitoring, which runs about 10 s late; logs in `~/.local/state/obs-monitor`
-- `obs-monitor`: mutes or unmutes it, leaving the stream running; also in the launcher's stream menu
-- `niri.kdl`: floats the `stream-picker` terminal the launcher opens for `stream`
+## Starting a stream
 
-Needs the `stream` and `deck` mpv profiles from the dotfiles' `mpv.conf`, its `titles.lua` script for the titles, and the `obs-audio` sink from their pipewire config. In OBS, the source capturing `obs-audio.monitor` has monitoring off; `services/obs-monitor` does that job.
+- `stream [dirs]`: pick videos in yazi, fetch their subtitles, then start the stream with them
+- `start_stream FILE`: the same from a list of videos, one per line. Adds to decks already in use rather than replacing them
+- `start_studio`: just OBS, the Kick dashboard and chat, with the bed page for as long as OBS is open
+
+## While it's up
+
+- `decks`: load, queue, swap and end the stream; `decks --help` has the commands
+- the bed page, `http://<this machine>:8890/`: watch and run the stream from another machine. It has no password: anyone on the home network can use it, but it only queues web links and videos in the launcher's `STREAM_DIRS`
+- `obs-monitor`: mute or unmute what you hear of the stream, leaving the stream alone
+- `load_list [--queue] DECK FILE`: put a list of videos on a deck
+- `play [mpv args]`: play the clipboard, a URL or path, in a plain mpv
+
+## Behind it
+
+- `cast-audio/`: sends the cast window's audio to the `obs-audio` sink while it's on air. For XWayland windows, most games, rofi asks which audio is theirs
+- `services/obs-monitor`: plays `obs-audio` through your speakers, as OBS's own monitoring runs about 10 s late
+- `obs-control/`: the OBS plugin `decks end-after` checks and stops the stream through
+- MediaMTX: plays OBS's recording output to the bed page, about 0.2 s behind. `decks` runs it while OBS is open
+
+Logs are in `~/.local/state/cast-audio`, `~/.local/state/obs-monitor` and `$XDG_RUNTIME_DIR/mediamtx.log`.
 
 ## Install
 
 ```sh
+sudo xbps-install obs-devel simde
 ../install
 ```
+
+This builds the OBS plugin and downloads MediaMTX, at the version pinned in `install`. Restart OBS to load the plugin, and rerun it after a major OBS upgrade.
+
+It needs these from the dotfiles: the `stream` and `deck` profiles in `mpv.conf`, the `titles.lua` and `prefetch` mpv scripts, and the `obs-audio` sink in the pipewire config.
+
+In OBS:
+
+- turn monitoring off on the source capturing `obs-audio.monitor`; `services/obs-monitor` does that job
+- for the bed page's picture, set recording to Custom Output (FFmpeg), to the URL `rtsp://127.0.0.1:8554/live`, as H.264 without B-frames and Opus, and turn on "Automatically record when streaming"
