@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Installs what decks needs beside it: the OBS plugin it stops the stream through, built into OBS's
+# per-user plugin directory, which OBS loads the next time it starts.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+
+if [[ ! -f /usr/include/obs/obs-module.h || ! -d /usr/include/simde ]]; then
+  # OBS's headers include simde's, which Void's obs-devel doesn't pull in.
+  echo "stream: no headers to build obs-control with; run: sudo xbps-install obs-devel simde" >&2
+  exit 1
+fi
+
+plugin=${XDG_CONFIG_HOME:-~/.config}/obs-studio/plugins/obs-control/bin/64bit/obs-control.so
+mkdir -p "$(dirname "$plugin")"
+# Moved into place: overwriting the file a running OBS has mapped would crash it.
+cc -std=gnu17 -Wall -Wextra -O2 -shared -fPIC -I/usr/include/obs -o "$plugin.new" obs-control/obs-control.c
+mv "$plugin.new" "$plugin"

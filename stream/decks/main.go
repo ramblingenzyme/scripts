@@ -45,6 +45,9 @@ On air:
   decks live <deck>               cast the deck and play it, pause the other
   decks swap                      put the off-air deck live
   decks swap-after                swap when the live deck's current video ends
+  decks end-after [--hibernate]   when the live deck's current video ends, fade to black, hold it for
+                                  15 s, stop the stream, and hibernate. Follows a swap made while it waits
+  decks end-after --cancel        call off a waiting end-after or swap-after
   decks title on|off|toggle       show each deck's video and chapter title over its picture; off until
                                   turned on, and t on a deck toggles it
 
@@ -99,6 +102,12 @@ func run(ctx context.Context, args []string) error {
 		return live(ctx, otherDeck(deck), true)
 	case len(args) == 1 && args[0] == "swap-after":
 		return swapAfter(ctx)
+	case len(args) == 1 && args[0] == "end-after":
+		return endAfter(ctx, false)
+	case len(args) == 2 && args[0] == "end-after" && args[1] == "--hibernate":
+		return endAfter(ctx, true)
+	case len(args) == 2 && args[0] == "end-after" && args[1] == "--cancel":
+		return cancelAfter()
 	case len(args) == 2 && args[0] == "title" && (args[1] == "on" || args[1] == "off"):
 		return showTitles(args[1] == "on")
 	case len(args) == 2 && args[0] == "title" && args[1] == "toggle":
@@ -543,40 +552,6 @@ func toggleTitles() error {
 func showsTitle(deck string) (bool, error) {
 	options, err := get[map[string]string](deck, "script-opts")
 	return options[titleOption] == "yes", err
-}
-
-// swapAfter waits in the foreground; kill it to cancel.
-func swapAfter(ctx context.Context) (err error) {
-	deck, err := requireLiveDeck()
-	if err != nil {
-		return err
-	}
-	// "always" holds the current video's last frame instead of rolling into the next one on air.
-	// It stays until the swap and cue are done: restored earlier, mpv can advance on its own.
-	if err := set(deck, "keep-open", "always"); err != nil {
-		return err
-	}
-	defer func() {
-		if isRunning(deck) {
-			err = errors.Join(err, set(deck, "keep-open", "yes"))
-		}
-	}()
-
-	ended, err := waitForEOF(ctx, deck)
-	if err != nil {
-		return err
-	}
-	if !ended {
-		return fmt.Errorf("deck %s closed", deck)
-	}
-	onAir, err := liveDeck()
-	if err != nil || onAir != deck { // else swapped by hand while waiting
-		return err
-	}
-	if err := live(ctx, otherDeck(deck), false); err != nil { // the video finished; nothing went out faded
-		return err
-	}
-	return cueNext(deck)
 }
 
 // --- info ---

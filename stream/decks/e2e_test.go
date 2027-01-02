@@ -6,12 +6,13 @@ package main
 // it and its exit codes are tested too. The tests watch the decks through mpv's IPC with decks'
 // own client (mpv.go), but never call decks' commands directly.
 //
-// Safe to run while live: decks get their own runtime dir and plumber namespace, and niri, wl-paste, notify-send, rofi,
-// yt-dlp and mpv are fakes on PATH (the mpv fake runs the real one without video or audio output), so the
-// real cast, clipboard and plumber are never touched. Needs mpv, ffmpeg and plan9port; skipped
-// with -short.
+// Safe to run while live: decks get their own runtime dir and plumber namespace, and niri, wl-paste,
+// notify-send, rofi, yt-dlp, loginctl, pkill, dbus-send and mpv are fakes on PATH (the mpv fake
+// runs the real one without video or audio output), so the real cast, clipboard and plumber are never
+// touched, and nothing hibernates. Needs mpv, ffmpeg and plan9port; skipped with -short.
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
@@ -24,6 +25,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -84,9 +86,19 @@ case "$url" in *broken*) exit 1 ;; *slow*) sleep 2 ;; esac
 echo "Title of $url"
 `
 
+// logCall stands in for a program that must never really run here, such as loginctl.
+const logCall = `#!/bin/sh
+echo "${0##*/} $*" >> "$CALL_LOG"
+`
+
+// The dbus-send fake is logind's answer to whether it can hibernate.
+const fakeDBusSend = `#!/bin/sh
+echo "   $CAN_HIBERNATE"
+`
+
 const plan9 = "/usr/lib/plan9/bin/"
 
-var decksPath, videos, niriLog, niriCast, rofiLog, rofiPicks string
+var decksPath, videos, niriLog, niriCast, rofiLog, rofiPicks, callLog string
 
 func TestMain(m *testing.M) {
 	flag.Parse()
@@ -270,8 +282,8 @@ func TestSwapAfterAfterManualSwap(t *testing.T) {
 	waiting, _ := startDecks(t, "swap-after")
 	waitUntil(t, func() bool { return raw(t, "a", "keep-open") == `"always"` })
 	runDecks(t, "swap")
-	send(t, "a", "set_property", "pause", false) // let the now off-air deck reach its end
-	assertEqual(t, waitExit(t, waiting), 0)
+	assertEqual(t, waitExit(t, waiting), 0) // without waiting for the deck now off air to end
+	assertEqual(t, raw(t, "a", "keep-open"), "true")
 	assertEqual(t, onAir(t), "b") // a deck swapped away by hand isn't swapped again
 }
 
@@ -284,6 +296,103 @@ func TestSwapAfterDeckClosed(t *testing.T) {
 	send(t, "a", "quit")
 	code := waitExit(t, waiting)
 	assert(t, code == 1 && strings.Contains(stderr.String(), "deck a closed"), fmt.Sprintf("exit %d: %s", code, stderr))
+}
+
+func TestEndAfter(t *testing.T) {
+	fresh(t)
+	obs := startOBS(t, true)
+	runDecks(t, "load", "a", video("clip1.mp4"), video("long.mp4"))
+	runDecks(t, "title", "on")
+	runDecks(t, "live", "a")
+	ending, stderr := startDecks(t, "end-after", "--hibernate")
+	waitUntil(t, func() bool { return prop[float64](t, "a", "contrast") == -100 }) // set once the fade is done
+	assertEqual(t, prop[float64](t, "a", "brightness"), -100)
+	assertEqual(t, prop[float64](t, "a", "volume"), 0)
+	assertEqual(t, prop[int](t, "a", "osd-level"), 0) // or the title stays lit on the black
+	blackSince := time.Now()
+	ending.Process.Signal(syscall.SIGHUP) // the terminal closing
+	time.Sleep(blackHold - 2*time.Second)
+	assert(t, obs.live.Load(), "the stream stays up while viewers catch up")
+	assertEqual(t, calls(), "")
+	code := waitExit(t, ending)
+	assert(t, code == 0, fmt.Sprintf("exit %d: %s", code, stderr))
+	assert(t, time.Since(blackSince) > blackHold-time.Second, "black is held")
+	assert(t, !obs.live.Load(), "the stream is stopped")
+	assertEqual(t, calls(), "loginctl hibernate\n")
+	assertEqual(t, prop[float64](t, "a", "brightness"), 0)
+	assertEqual(t, prop[float64](t, "a", "contrast"), 0)
+	assertEqual(t, prop[float64](t, "a", "volume"), 100)
+	assertEqual(t, prop[int](t, "a", "osd-level"), 1)
+	assertEqual(t, raw(t, "a", "keep-open"), "true")
+	assertEqual(t, prop[int](t, "a", "playlist-pos"), 1)
+	assert(t, prop[bool](t, "a", "pause"), "the next video waits, paused")
+}
+
+// The worst night: the deck dies, and OBS won't stop.
+func TestEndAfterDeckClosedAndOBSStuck(t *testing.T) {
+	fresh(t)
+	startOBS(t, false)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "live", "a")
+	ending, _ := startDecks(t, "end-after", "--hibernate")
+	waitUntil(t, func() bool { return raw(t, "a", "keep-open") == `"always"` })
+	send(t, "a", "quit")
+	time.Sleep(blackHold + stopTimeout - 2*time.Second)
+	assertEqual(t, calls(), "") // OBS gets its time to stop
+	waitExit(t, ending)
+	assertEqual(t, calls(), "pkill -KILL -x obs\nloginctl hibernate\n")
+}
+
+func TestEndAfterFollowsSwap(t *testing.T) {
+	fresh(t)
+	obs := startOBS(t, true)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "load", "b", video("clip1.mp4"))
+	runDecks(t, "live", "a")
+	ending, _ := startDecks(t, "end-after")
+	waitUntil(t, func() bool { return raw(t, "a", "keep-open") == `"always"` })
+	runDecks(t, "swap")
+	waitUntil(t, func() bool { return prop[float64](t, "b", "brightness") == -100 && prop[bool](t, "b", "eof-reached") })
+	assertEqual(t, raw(t, "a", "keep-open"), "true")
+	assertEqual(t, prop[float64](t, "a", "brightness"), 0)
+
+	// Called off during the black, everything comes back and the stream stays up.
+	runDecks(t, "end-after", "--cancel")
+	assertEqual(t, waitExit(t, ending), 0)
+	assertEqual(t, prop[float64](t, "b", "brightness"), 0)
+	assertEqual(t, prop[float64](t, "b", "volume"), 100)
+	assertEqual(t, raw(t, "b", "keep-open"), "true")
+	assert(t, obs.live.Load(), "a cancelled end leaves the stream up")
+	assertEqual(t, calls(), "")
+}
+
+func TestEndAfterCancelWhileWaiting(t *testing.T) {
+	fresh(t)
+	startOBS(t, true)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "live", "a")
+	assert(t, strings.Contains(failDecks(t, "end-after", "--cancel"), "nothing is waiting"), "nothing to cancel")
+	ending, _ := startDecks(t, "end-after")
+	waitUntil(t, func() bool { return raw(t, "a", "keep-open") == `"always"` })
+	assert(t, strings.Contains(failDecks(t, "swap-after"), "is waiting"), "one waits at a time")
+	runDecks(t, "end-after", "--cancel")
+	assertEqual(t, waitExit(t, ending), 0)
+	assertEqual(t, raw(t, "a", "keep-open"), "true")
+}
+
+func TestEndAfterChecksFirst(t *testing.T) {
+	fresh(t)
+	assert(t, strings.Contains(failDecks(t, "end-after"), "no deck is live"), "needs a live deck")
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "live", "a")
+	assert(t, strings.Contains(failDecks(t, "end-after"), "can't reach OBS"), "needs the plugin")
+	obs := startOBS(t, true)
+	obs.live.Store(false)
+	assert(t, strings.Contains(failDecks(t, "end-after"), "isn't streaming"), "needs the stream up")
+	obs.live.Store(true)
+	t.Setenv("CAN_HIBERNATE", "challenge")
+	assert(t, strings.Contains(failDecks(t, "end-after", "--hibernate"), "can't hibernate"), "needs no password")
+	assertEqual(t, raw(t, "a", "keep-open"), "true")
 }
 
 func TestLoop(t *testing.T) {
@@ -667,6 +776,7 @@ func setup(scratch string) error {
 	niriCast = filepath.Join(scratch, "niri.cast") // the fake's dynamic cast target
 	rofiLog = filepath.Join(scratch, "rofi.log")
 	rofiPicks = filepath.Join(scratch, "rofi.picks")
+	callLog = filepath.Join(scratch, "calls.log")
 	// socketPath reads runtimeDir, which was set from the real environment; the tests' own IPC
 	// must reach the test decks, not the live ones.
 	runtimeDir = filepath.Join(scratch, "run")
@@ -677,7 +787,7 @@ func setup(scratch string) error {
 	}
 	for name, body := range map[string]string{
 		"niri": fakeNiri, "wl-paste": fakeWlPaste, "notify-send": "#!/bin/sh\n", "mpv": fmt.Sprintf(fakeMPV, realMPV), "rofi": fakeRofi,
-		"yt-dlp": fakeYtDlp,
+		"yt-dlp": fakeYtDlp, "loginctl": logCall, "pkill": logCall, "dbus-send": fakeDBusSend,
 	} {
 		if err := os.WriteFile(filepath.Join(fakes, name), []byte(body), 0o755); err != nil {
 			return err
@@ -686,12 +796,14 @@ func setup(scratch string) error {
 	for name, value := range map[string]string{
 		"PATH": fakes + ":" + scratch + ":" + os.Getenv("PATH"), "NIRI_LOG": niriLog, "NIRI_CAST": niriCast,
 		"XDG_RUNTIME_DIR": runtimeDir, "CLIPBOARD": "", "ROFI_LOG": rofiLog, "ROFI_PICKS": rofiPicks,
-		"YT_DLP_LOG": os.DevNull,
+		"CALL_LOG": callLog, "YT_DLP_LOG": os.DevNull, "CAN_HIBERNATE": "yes",
 	} {
 		os.Setenv(name, value)
 	}
-	if niri, _ := exec.LookPath("niri"); niri != filepath.Join(fakes, "niri") {
-		return errors.New("fake niri is not first on PATH; refusing to run against the real cast")
+	for _, name := range []string{"niri", "loginctl", "pkill"} {
+		if path, _ := exec.LookPath(name); path != filepath.Join(fakes, name) {
+			return fmt.Errorf("fake %s is not first on PATH; refusing to run against the real one", name)
+		}
 	}
 
 	decksPath = filepath.Join(scratch, "decks")
@@ -741,6 +853,7 @@ func fresh(t *testing.T) {
 	quitDecks()
 	stopListener()
 	os.Remove(niriCast)
+	os.Remove(callLog)
 	if err := os.WriteFile(niriLog, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -798,6 +911,49 @@ func startPlumber(scratch string) (stop func(), err error) {
 			return nil, errors.New("test plumber didn't start")
 		}
 	}
+}
+
+// fakeOBS answers as the obs-control plugin does.
+type fakeOBS struct{ live atomic.Bool }
+
+// startOBS has OBS streaming; unless stops, it ignores being told to stop.
+func startOBS(t *testing.T, stops bool) *fakeOBS {
+	t.Helper()
+	listener, err := net.Listen("unix", filepath.Join(runtimeDir, "obs-control.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close() })
+	obs := &fakeOBS{}
+	obs.live.Store(true)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			command, _ := bufio.NewReader(conn).ReadString('\n')
+			switch {
+			case command == "stop\n":
+				if stops {
+					obs.live.Store(false)
+				}
+				fmt.Fprintln(conn, "stopping")
+			case obs.live.Load():
+				fmt.Fprintln(conn, "live")
+			default:
+				fmt.Fprintln(conn, "off")
+			}
+			conn.Close()
+		}
+	}()
+	return obs
+}
+
+// calls is every loginctl and pkill decks ran, in order.
+func calls() string {
+	log, _ := os.ReadFile(callLog)
+	return string(log)
 }
 
 // answerPicks has rofi answer picks in turn.
