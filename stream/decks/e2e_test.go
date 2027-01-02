@@ -18,8 +18,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"math"
 	"net"
+	"net/http"
+	neturl "net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -762,6 +765,153 @@ func TestListenPicksOtherDeckAndCancels(t *testing.T) {
 	assertNames(t, "b", "clip2.mp4")
 }
 
+func TestPageControls(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	page := openPage(t)
+
+	assertEqual(t, page.state().Live, "")
+	code, _ := page.run("live a")
+	assertEqual(t, code, http.StatusOK)
+	now := page.state()
+	assertEqual(t, now.Live, "a")
+	assertEqual(t, now.Stream, "live")
+	assertEqual(t, now.Waiting, "")
+	assertEqual(t, len(now.Decks), 1)
+	assertEqual(t, now.Decks["a"].Title, "long.mp4")
+	assertEqual(t, now.Decks["a"].Duration, 30)
+
+	code, _ = page.run("clear a")
+	assertEqual(t, code, http.StatusBadRequest) // only the page's own commands
+	code, _ = page.post("/run", "http://elsewhere.example", "swap")
+	assertEqual(t, code, http.StatusForbidden)
+	code, message := page.run("swap")
+	assert(t, code == http.StatusConflict && strings.Contains(message, "deck-b"), "a failure's reason reaches the page: "+message)
+
+	runDecks(t, "load", "b", video("clip1.mp4"), video("long.mp4"))
+	code, _ = page.run("next b")
+	assertEqual(t, code, http.StatusOK)
+	waitUntil(t, func() bool { return page.state().Decks["b"].Playlist[1].Current })
+	assert(t, !page.state().Decks["b"].Looping, "and the page knows there's nothing after it")
+	code, _ = page.run("prev b")
+	assertEqual(t, code, http.StatusOK)
+	waitUntil(t, func() bool { return page.state().Decks["b"].Playlist[0].Current })
+	code, _ = page.run("next b")
+	assertEqual(t, code, http.StatusOK)
+	waitUntil(t, func() bool { return page.state().Decks["b"].Playlist[1].Current })
+
+	code, _ = page.run("swap")
+	assertEqual(t, code, http.StatusOK)
+	assertEqual(t, page.state().Live, "b")
+
+	code, _ = page.run("end-after --hibernate")
+	assertEqual(t, code, http.StatusOK)
+	assertEqual(t, page.state().Waiting, "end-after --hibernate")
+	page.obs.Process.Kill()
+	page.obs.Wait()
+	waitExit(t, page.listener)
+	assertEqual(t, waitingAfter(), "end-after --hibernate") // or a killed OBS would stop it hibernating
+	runDecks(t, "end-after", "--cancel")
+	waitUntil(t, func() bool { return waitingAfter() == "" })
+}
+
+func TestPageLinks(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "b", video("long.mp4"))
+	page := openPage(t)
+
+	code, _ := page.send("/queue", "deck", "b", "link", "https://example.com/watch?v=1&t=2")
+	assertEqual(t, code, http.StatusOK)
+	for _, refused := range []string{video("clip1.mp4"), "file://" + video("clip1.mp4"), "--title=x", "https:", ""} {
+		code, _ := page.send("/queue", "deck", "b", "link", refused)
+		assertEqual(t, code, http.StatusBadRequest)
+	}
+	waitUntil(t, func() bool {
+		playlist := page.state().Decks["b"].Playlist
+		return len(playlist) == 2 && playlist[0].Current && playlist[1].Title == "Title of https://example.com/watch?v=1&t=2"
+	})
+}
+
+func TestPageLibrary(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "b", video("long.mp4"))
+
+	// A folder with one video to list, and everything that mustn't be reachable through it.
+	shelf := filepath.Join(t.TempDir(), "shelf")
+	for _, path := range []string{"shelf/show/one.MKV", "shelf/notes.txt", "outside.mp4", "shelf-other/x.mp4"} {
+		path = filepath.Join(filepath.Dir(shelf), path)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, nil, 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(filepath.Dir(shelf), "outside.mp4"), filepath.Join(shelf, "escape.mp4")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DECKS_VIDEOS", shelf+":/no/such/folder")
+	page := openPage(t)
+
+	var listed library
+	page.get("/library", &listed)
+	assert(t, len(listed.Folders) == 1 && listed.Folders[0].Path == shelf &&
+		slices.Equal(listed.Folders[0].Videos, []string{"show/one.MKV"}), fmt.Sprint(listed.Folders))
+	assert(t, slices.Equal(listed.Unreadable, []string{"/no/such/folder"}), fmt.Sprint(listed.Unreadable))
+
+	for _, refused := range []string{
+		video("clip1.mp4"), shelf + "/../outside.mp4", shelf + "/escape.mp4", shelf + "/notes.txt", shelf + "-other/x.mp4", "show/one.MKV",
+	} {
+		code, _ := page.send("/queue", "deck", "b", "file", refused)
+		assertEqual(t, code, http.StatusBadRequest)
+	}
+	code, _ := page.send("/queue", "deck", "b", "file", filepath.Join(shelf, "show/one.MKV"))
+	assertEqual(t, code, http.StatusOK)
+	assertNames(t, "b", "long.mp4", "one.MKV")
+}
+
+func TestPageScrub(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "load", "b", video("long.mp4"))
+	runDecks(t, "live", "a")
+	page := openPage(t)
+
+	code, still := page.send("/scrub", "deck", "b", "at", "12.5", "exact", "1")
+	assertEqual(t, code, http.StatusOK)
+	assertEqual(t, http.DetectContentType([]byte(still)), "image/jpeg")
+	assertEqual(t, math.Round(prop[float64](t, "b", "time-pos")*10), 125)
+	assert(t, prop[bool](t, "b", "pause"), "scrubbing doesn't play the deck")
+
+	code, message := page.send("/scrub", "deck", "a", "at", "12.5", "exact", "1")
+	assert(t, code == http.StatusConflict && strings.Contains(message, "on air"), "the deck on air can't be scrubbed: "+message)
+	assert(t, prop[float64](t, "a", "time-pos") < 10, "nor does it move")
+}
+
+func TestPageReorderAndRemove(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("long.mp4"))
+	runDecks(t, "load", "b", video("long.mp4"), video("clip1.mp4"))
+	runDecks(t, "live", "a")
+	page := openPage(t)
+
+	// Each names the entry it means, in case the playlist has changed since the page last looked.
+	code, _ := page.send("/move", "deck", "b", "from", "2", "to", "1", "filename", video("long.mp4"))
+	assertEqual(t, code, http.StatusConflict)
+	assertNames(t, "b", "long.mp4", "clip1.mp4")
+	code, _ = page.send("/move", "deck", "b", "from", "2", "to", "1", "filename", video("clip1.mp4"))
+	assertEqual(t, code, http.StatusOK)
+	assertNames(t, "b", "clip1.mp4", "long.mp4")
+	assert(t, page.state().Decks["b"].Playlist[1].Current, "moving entries doesn't change what's loaded")
+
+	code, _ = page.send("/remove", "deck", "b", "entry", "1", "filename", video("long.mp4"))
+	assertEqual(t, code, http.StatusConflict)
+	assertNames(t, "b", "clip1.mp4", "long.mp4")
+	code, _ = page.send("/remove", "deck", "b", "entry", "1", "filename", video("clip1.mp4"))
+	assertEqual(t, code, http.StatusOK)
+	assertNames(t, "b", "long.mp4")
+	code, _ = page.send("/remove", "deck", "a", "entry", "1", "filename", video("long.mp4"))
+	assertEqual(t, code, http.StatusConflict) // it's on air
+	assertNames(t, "a", "long.mp4")
+}
+
 func TestPick(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("long.mp4"))
@@ -825,6 +975,14 @@ func setup(scratch string) error {
 			return fmt.Errorf("fake %s is not first on PATH; refusing to run against the real one", name)
 		}
 	}
+
+	// A free port, as the real page may be up.
+	free, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	os.Setenv("DECKS_PAGE", free.Addr().String())
+	free.Close()
 
 	decksPath = filepath.Join(scratch, "decks")
 	build := exec.Command("go", "build", "-o", decksPath, ".")
@@ -932,6 +1090,86 @@ func startPlumber(scratch string) (stop func(), err error) {
 			return nil, errors.New("test plumber didn't start")
 		}
 	}
+}
+
+// bedPage is the page as served by a listener running for obs, a stand-in process.
+type bedPage struct {
+	t             *testing.T
+	url           string
+	obs, listener *exec.Cmd
+}
+
+func openPage(t *testing.T) bedPage {
+	t.Helper()
+	startOBS(t, true)
+	obs := exec.Command("sleep", "60")
+	if err := obs.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { obs.Process.Kill(); obs.Wait() })
+	page := bedPage{t, "http://" + os.Getenv("DECKS_PAGE"), obs, startListening(t, []string{"--while", fmt.Sprint(obs.Process.Pid)})}
+	waitUntil(t, func() bool {
+		response, err := http.Get(page.url)
+		if err == nil {
+			response.Body.Close()
+		}
+		return err == nil
+	})
+	return page
+}
+
+func (p bedPage) get(path string, into any) {
+	p.t.Helper()
+	response, err := http.Get(p.url + path)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if err := json.NewDecoder(response.Body).Decode(into); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p bedPage) state() pageState {
+	p.t.Helper()
+	var state pageState
+	p.get("/state", &state)
+	return state
+}
+
+func (p bedPage) run(command string) (int, string) {
+	p.t.Helper()
+	return p.post("/run", p.url, command)
+}
+
+// send posts a form, given as names each followed by its value.
+func (p bedPage) send(path string, fields ...string) (int, string) {
+	p.t.Helper()
+	form := neturl.Values{}
+	for i := 0; i < len(fields); i += 2 {
+		form.Set(fields[i], fields[i+1])
+	}
+	return p.post(path, p.url, form.Encode())
+}
+
+func (p bedPage) post(path, origin, body string) (int, string) {
+	p.t.Helper()
+	request, err := http.NewRequest("POST", p.url+path, strings.NewReader(body))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	request.Header.Set("Origin", origin)
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	answer, err := io.ReadAll(response.Body)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	return response.StatusCode, string(answer)
 }
 
 // fakeOBS answers as the obs-control plugin does.

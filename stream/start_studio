@@ -25,6 +25,11 @@ OBS_PID=$!
 until OBS_ID=$(niri msg -j windows | jq -e ".[] | select(.pid == $OBS_PID) | .id"); do
   sleep 0.2
 done
+# The bed page lists the videos in the folders the launcher's stream picker opens.
+STREAM_DIRS=("$HOME/usr/videos")
+source "$(dirname "$(realpath "$0")")/../launcher/config" 2>/dev/null || true
+DECKS_VIDEOS=$(IFS=:; echo "${STREAM_DIRS[*]}")
+export DECKS_VIDEOS
 # Plumbed videos go to a deck picker, which can open a deck, for as long as OBS is up.
 # Detached into its own session so closing this terminal doesn't take it down mid-stream.
 setsid -f decks listen --while "$OBS_PID" </dev/null >/dev/null 2>&1

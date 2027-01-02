@@ -1,0 +1,565 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>decks</title>
+<style>
+  /* Dim and warm: it's read in a dark room. */
+  :root { color-scheme: dark; --text: #b9ab9c; --faint: #8a7d70; --line: #2c2622; --raised: #171310; --live: #c8523f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #000; color: var(--text); font: 16px/1.4 "IBM Plex Sans", system-ui, sans-serif; }
+  main { padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .screen { position: relative; aspect-ratio: 16 / 9; max-height: calc(100vh - 252px); /* the controls fit under it */ margin: 0 auto; width: 100%; background: #0a0807; }
+  video { width: 100%; height: 100%; display: block; }
+  #no-picture { position: absolute; inset: 0; display: grid; place-content: center; padding: 16px; text-align: center; color: var(--faint); }
+  .decks { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  @media (min-width: 900px) { .decks { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: end; } }
+  #still { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #0a0807; transition: opacity .15s; }
+  #still.loading { opacity: .5; }
+  #still:not([src]) { visibility: hidden; }
+  #scrub { display: block; width: 100%; height: 44px; margin: 0; accent-color: var(--text); }
+  .fine { display: grid; grid-template-columns: 1fr auto 1fr; gap: 12px; align-items: center; font-variant-numeric: tabular-nums; }
+  .fine button { min-height: 44px; }
+  header { margin-top: 12px; display: flex; gap: 12px; align-items: baseline; }
+  #status { flex: none; color: var(--faint); }
+  #status.live { color: var(--live); font-weight: 600; }
+  #title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #left { flex: none; font-variant-numeric: tabular-nums; }
+  progress { display: block; width: 100%; height: 3px; margin-top: 8px; appearance: none; border: 0; background: var(--line); }
+  progress::-webkit-progress-bar { background: var(--line); }
+  progress::-webkit-progress-value { background: var(--text); }
+  progress::-moz-progress-bar { background: var(--text); }
+  button { min-height: 56px; padding: 8px 20px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  button:hover:enabled { border-color: var(--faint); }
+  button:disabled { opacity: .45; cursor: default; }
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  #sound { position: absolute; right: 8px; bottom: 8px; min-height: 44px; }
+  .controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #end.sure { color: #000; background: var(--live); border-color: var(--live); font-weight: 600; }
+  label { display: flex; gap: 10px; align-items: center; min-height: 44px; cursor: pointer; }
+  input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--text); }
+  #waiting { display: flex; gap: 16px; align-items: center; justify-content: space-between; min-height: 56px; padding-left: 16px; border: 1px solid var(--faint); border-radius: 6px; }
+  .playlists { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 24px 16px; margin-top: 8px; }
+  h2 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+  .deck-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .deck-head h2 { margin: 0; }
+  .deck-head button { min-height: 44px; padding: 4px 14px; }
+  ol { margin: 0 0 12px; padding: 0; list-style: none; }
+  li { padding: 6px 0; border-top: 1px solid var(--line); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  li[aria-current] { color: var(--text); font-weight: 600; }
+  .entry { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; padding: 0; }
+  .entry span { overflow: hidden; text-overflow: ellipsis; }
+  .handle { min-height: 44px; width: 44px; padding: 0; color: var(--faint); background: none; border: 0; cursor: grab; touch-action: none; }
+  .remove { min-height: 44px; width: 44px; padding: 0; font-size: 20px; color: var(--faint); background: none; border: 0; }
+  .dragged { background: var(--raised); }
+  form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  form button { min-height: 44px; }
+  input[type=url], input[type=search] { width: 100%; height: 44px; padding: 0 12px; font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
+  input::placeholder { color: var(--faint); opacity: 1; }
+  summary { min-height: 44px; padding: 10px 0; font-weight: 600; cursor: pointer; }
+  .place { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; }
+  .place button { min-height: 44px; padding: 4px 14px; }
+  #place { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; color: var(--faint); }
+  #filter { flex: 0 1 260px; }
+  #inside { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 560px), 1fr)); column-gap: 24px; }
+  #inside li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; white-space: normal; overflow-wrap: anywhere; color: var(--text); }
+  #inside small { display: block; color: var(--faint); }
+  #inside button { min-height: 44px; padding: 4px 14px; }
+  #inside .folder { grid-template-columns: minmax(0, 1fr); padding: 0; }
+  #inside .folder button { padding: 8px 0; text-align: left; background: none; border: 0; }
+  #library-note:empty { display: none; }
+  #library-note { margin: 0 0 12px; color: var(--faint); }
+  #error { margin: 0; color: var(--live); }
+  #next { margin: 8px 0 0; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  [hidden] { display: none !important; }
+</style>
+<main>
+  <div class="decks">
+    <section aria-label="On air">
+      <div class="screen">
+        <video id="video" autoplay muted playsinline></video>
+        <div id="no-picture">Connecting to the picture…</div>
+        <button id="sound">Unmute</button>
+      </div>
+      <div>
+        <header><span id="status"></span><span id="title"></span><span id="left"></span></header>
+        <progress id="progress" max="1" value="0" aria-label="Position in the video on air"></progress>
+      </div>
+    </section>
+    <section aria-label="Off air" id="off-air">
+      <img id="still" alt="The frame the off-air deck starts from">
+      <p id="next"></p>
+      <input type="range" id="scrub" min="0" max="1" step="1" value="0" disabled aria-label="Where the off-air deck starts">
+      <div class="fine"><button id="back" disabled>−10 s</button><span id="at"></span><button id="forward" disabled>+10 s</button></div>
+    </section>
+  </div>
+  <p id="error" role="alert" hidden></p>
+  <!-- In place of swapping while no deck is on air. -->
+  <div class="controls" id="going-live" hidden>
+    <button id="live-a">Put deck a on air</button>
+    <button id="live-b">Put deck b on air</button>
+  </div>
+  <div class="controls" id="swapping">
+    <button id="swap" disabled>Swap now</button>
+    <button id="swap-after" disabled>Swap after this video</button>
+  </div>
+  <div class="controls" id="ending">
+    <button id="end" disabled>End stream after this video</button>
+    <label><input type="checkbox" id="hibernate"> Then hibernate the desktop</label>
+  </div>
+  <!-- Takes the place of the row above, so nothing moves under a finger. -->
+  <div id="waiting" role="status" hidden><span id="waiting-for"></span><button id="cancel">Cancel</button></div>
+  <div class="playlists">
+    <section>
+      <div class="deck-head">
+        <h2 id="name-a">Deck a</h2>
+        <button id="prev-a" aria-label="Previous video on deck a" disabled>Previous</button>
+        <button id="next-a" aria-label="Next video on deck a" disabled>Next</button>
+      </div>
+      <ol id="list-a"></ol>
+      <form id="queue-a"><input type="url" name="link" required placeholder="Paste a link" aria-label="Link to queue on deck a" autocomplete="off"><button>Queue on a</button></form>
+    </section>
+    <section>
+      <div class="deck-head">
+        <h2 id="name-b">Deck b</h2>
+        <button id="prev-b" aria-label="Previous video on deck b" disabled>Previous</button>
+        <button id="next-b" aria-label="Next video on deck b" disabled>Next</button>
+      </div>
+      <ol id="list-b"></ol>
+      <form id="queue-b"><input type="url" name="link" required placeholder="Paste a link" aria-label="Link to queue on deck b" autocomplete="off"><button>Queue on b</button></form>
+    </section>
+  </div>
+  <details id="library">
+    <summary>Videos on the desktop</summary>
+    <p id="library-note" role="status"></p>
+    <div class="place">
+      <button id="up" hidden>Up</button>
+      <span id="place"></span>
+      <input type="search" id="filter" placeholder="Filter this folder" aria-label="Filter this folder" autocomplete="off" hidden>
+    </div>
+    <ol id="inside"></ol>
+  </details>
+</main>
+<script>
+const $ = id => document.getElementById(id)
+const video = $('video')
+
+// --- the picture: MediaMTX's recording of OBS, over WebRTC ---
+
+const picture = `http://${location.hostname}:8889/live/whep`
+const retryDelay = 2000
+
+async function connect() {
+  const peer = new RTCPeerConnection()
+  let over = false
+  const retry = why => {
+    if (over) return
+    over = true
+    peer.close()
+    $('no-picture').textContent = why
+    $('no-picture').hidden = false
+    setTimeout(connect, retryDelay)
+  }
+  try {
+    peer.addTransceiver('video', { direction: 'recvonly' })
+    peer.addTransceiver('audio', { direction: 'recvonly' })
+    peer.ontrack = event => { video.srcObject = event.streams[0] }
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === 'connected') $('no-picture').hidden = true
+      if (['disconnected', 'failed'].includes(peer.connectionState)) retry('Lost the picture. Reconnecting…')
+    }
+    await peer.setLocalDescription(await peer.createOffer())
+    // Offered whole: the addresses are all local, so there's nothing slow to wait for.
+    if (peer.iceGatheringState !== 'complete') await new Promise(resolve => {
+      peer.onicegatheringstatechange = () => { if (peer.iceGatheringState === 'complete') resolve() }
+    })
+    const answer = await fetch(picture, {
+      method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: peer.localDescription.sdp,
+    })
+    if (answer.status === 404) return retry("No picture: OBS isn't recording.")
+    if (!answer.ok) return retry(`No picture: MediaMTX answered ${answer.status}.`)
+    await peer.setRemoteDescription({ type: 'answer', sdp: await answer.text() })
+  } catch {
+    retry("No picture: can't reach MediaMTX.")
+  }
+}
+
+$('sound').onclick = () => {
+  video.muted = !video.muted
+  $('sound').textContent = video.muted ? 'Unmute' : 'Mute'
+}
+
+// --- the decks ---
+
+const waitingText = {
+  'swap-after': 'Swapping when this video ends.',
+  'end-after': 'Ending the stream when this video ends.',
+  'end-after --hibernate': 'Ending the stream and hibernating when this video ends.',
+}
+
+function clock(seconds) {
+  const s = Math.max(0, Math.round(seconds)), pad = n => String(n).padStart(2, '0')
+  return s >= 3600 ? `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}` : `${Math.floor(s / 60)}:${pad(s % 60)}`
+}
+
+function show(state) {
+  const onAir = state.decks[state.live]
+  const nextDeck = state.live === 'a' ? 'b' : 'a'
+  const next = state.decks[nextDeck]
+
+  $('status').textContent = { live: 'LIVE', off: 'Not streaming' }[state.stream] ?? "OBS isn't answering"
+  $('status').classList.toggle('live', state.stream === 'live')
+  $('title').textContent = onAir ? onAir.title || 'Nothing loaded' : 'No deck on air'
+  $('left').textContent = onAir?.duration ? (onAir.paused ? 'paused, ' : '') + clock(onAir.duration - onAir.position) + ' left' : ''
+  $('progress').value = onAir?.duration ? onAir.position / onAir.duration : 0
+
+  const canSwap = Boolean(onAir && next?.title)
+  $('next').textContent = next?.title ? `Off air: ${next.title}` : `Deck ${nextDeck} has nothing loaded.`
+  showOffAir(nextDeck, next)
+  for (const deck of ['a', 'b']) showPlaylist(deck, state.decks[deck], deck === state.live)
+  $('going-live').hidden = Boolean(onAir)
+  $('swapping').hidden = !onAir
+  for (const deck of ['a', 'b']) $(`live-${deck}`).disabled = !state.decks[deck]?.title || running
+  $('swap').disabled = !canSwap || running
+  $('swap-after').disabled = !canSwap || running || Boolean(state.waiting)
+  $('end').disabled = !onAir || state.stream !== 'live' || running
+  $('ending').hidden = Boolean(state.waiting)
+  $('waiting').hidden = !state.waiting
+  $('waiting-for').textContent = waitingText[state.waiting] ?? state.waiting
+}
+
+// --- playlists ---
+
+const shown = {}     // each deck's playlist as listed, to rebuild it only when it changes
+let dragging = null  // the deck whose entry is being dragged
+
+function showPlaylist(name, deck, live) {
+  $(`name-${name}`).textContent = `Deck ${name}, ` + (live ? 'on air' : deck ? 'off air' : 'not open')
+  const playlist = deck?.playlist ?? [], now = JSON.stringify([playlist, live])
+  const current = playlist.findIndex(entry => entry.current), wraps = deck?.looping && playlist.length > 1
+  $(`prev-${name}`).disabled = running || !(current > 0 || wraps)
+  $(`next-${name}`).disabled = running || !(current < playlist.length - 1 || wraps)
+  if (dragging === name || shown[name] === now) return
+  shown[name] = now
+  const entries = playlist.map((entry, index) => {
+    const item = document.createElement('li'), handle = document.createElement('button'), label = document.createElement('span')
+    item.className = 'entry'
+    // A path is mostly folders; a link is best whole.
+    label.textContent = entry.title || (entry.filename.includes('://') ? entry.filename : entry.filename.split('/').pop())
+    handle.className = 'handle'
+    handle.textContent = '☰'
+    handle.setAttribute('aria-label', `Move ${label.textContent}, entry ${index + 1}. Use the up and down arrows.`)
+    handle.disabled = playlist.length < 2
+    handle.onpointerdown = event => drag(name, entry, index, item, event)
+    handle.onkeydown = event => {
+      const to = index + { ArrowUp: -1, ArrowDown: 1 }[event.key]
+      if (!(to >= 0 && to < playlist.length)) return
+      event.preventDefault()
+      moveEntry(name, entry, index, to).then(() => $(`list-${name}`).children[to]?.querySelector('.handle')?.focus())
+    }
+    const remove = document.createElement('button')
+    remove.className = 'remove'
+    remove.textContent = '×'
+    remove.setAttribute('aria-label', `Remove ${label.textContent}, entry ${index + 1}`)
+    remove.disabled = live && entry.current // it's what viewers are watching
+    remove.onclick = async () => {
+      remove.disabled = true
+      await send('/remove', new URLSearchParams({ deck: name, entry: index + 1, filename: entry.filename }))
+      shown[name] = null // redrawn even if it wasn't removed, so the button works again
+      poll()
+    }
+    item.append(handle, label, remove)
+    if (entry.current) item.setAttribute('aria-current', 'true')
+    return item
+  })
+  if (!entries.length) {
+    const empty = document.createElement('li')
+    empty.textContent = 'Nothing queued'
+    entries.push(empty)
+  }
+  $(`list-${name}`).replaceChildren(...entries)
+}
+
+function drag(name, entry, from, item, down) {
+  if (dragging || down.button !== 0) return
+  dragging = name
+  const handle = down.target, list = item.parentNode
+  handle.setPointerCapture(down.pointerId)
+  item.classList.add('dragged')
+  handle.onpointermove = ({ clientY }) => {
+    // The neighbours move around the item: moving the item itself would drop the pointer capture.
+    const middle = other => { const box = other.getBoundingClientRect(); return box.top + box.height / 2 }
+    while (item.previousElementSibling && clientY < middle(item.previousElementSibling)) item.after(item.previousElementSibling)
+    while (item.nextElementSibling && clientY > middle(item.nextElementSibling)) item.before(item.nextElementSibling)
+  }
+  const drop = async moved => {
+    handle.onpointermove = handle.onpointerup = handle.onpointercancel = null
+    item.classList.remove('dragged')
+    const to = [...list.children].indexOf(item)
+    if (moved && to !== from) await moveEntry(name, entry, from, to)
+    dragging = null
+    shown[name] = null // redrawn from the deck, whatever became of the move
+    poll()
+  }
+  handle.onpointerup = () => drop(true)
+  handle.onpointercancel = () => drop(false)
+}
+
+async function moveEntry(deck, entry, from, to) {
+  await send('/move', new URLSearchParams({ deck, from: from + 1, to: to + 1, filename: entry.filename }))
+  await poll()
+}
+
+async function queue(what, button) {
+  button.disabled = true
+  const queued = await send('/queue', new URLSearchParams(what))
+  button.disabled = false
+  poll()
+  return queued
+}
+
+for (const deck of ['a', 'b']) $(`queue-${deck}`).onsubmit = async event => {
+  event.preventDefault()
+  const form = event.target
+  if (await queue({ deck, link: form.link.value }, form.querySelector('button'))) form.reset()
+}
+
+// --- videos on the desktop ---
+
+// A folder is { name, folders: Map by name, videos: [{ name, path }], parent }.
+let folder = null // the one shown
+
+// Read each time it's opened, not with the page: the folders can be on the NAS and take seconds.
+$('library').ontoggle = async () => {
+  if (!$('library').open) return
+  $('library-note').textContent = 'Reading the folders…'
+  try {
+    const answer = await fetch('/library')
+    if (!answer.ok) throw new Error(answer.status)
+    const { folders, unreadable } = await answer.json()
+    $('library-note').textContent = unreadable.length ? `Couldn't read ${unreadable.join(', ')}.` : ''
+    const top = { name: '', folders: new Map(), videos: [] }
+    for (const { path, videos } of folders) for (const video of videos) addVideo(top, path, video)
+    openFolder(sameFolder(top, folder))
+  } catch {
+    $('library-note').textContent = "Couldn't read the folders. Close and open this to try again."
+  }
+}
+
+function addVideo(top, root, video) {
+  const names = [root, ...video.split('/')], name = names.pop()
+  let into = top
+  for (const name of names) {
+    if (!into.folders.has(name)) into.folders.set(name, { name, folders: new Map(), videos: [], parent: into })
+    into = into.folders.get(name)
+  }
+  into.videos.push({ name, path: `${root}/${video}` })
+}
+
+// Where old was, in a newly read library, or as near as still exists.
+function sameFolder(top, old) {
+  if (!old?.parent) return top
+  const parent = sameFolder(top, old.parent)
+  return parent.folders.get(old.name) ?? parent
+}
+
+// The video in a folder that holds only one, so it doesn't take a tap to find that out.
+function onlyVideo({ folders, videos }) {
+  if (folders.size + videos.length !== 1) return
+  return videos[0] ?? onlyVideo([...folders.values()][0])
+}
+
+function openFolder(to) {
+  folder = to
+  const names = []
+  for (let f = to; f.parent; f = f.parent) names.unshift(f.name)
+  $('place').textContent = names.join('/')
+  $('up').hidden = !to.parent
+  $('filter').hidden = !to.parent
+  $('filter').value = ''
+
+  const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })
+  const rows = []
+  for (const inside of [...to.folders.values()].sort(byName)) {
+    const video = to.parent && onlyVideo(inside)
+    rows.push(video ? videoRow(inside.name, video) : folderRow(inside))
+  }
+  for (const video of to.videos.sort(byName)) rows.push(videoRow(video.name, video))
+  $('inside').replaceChildren(...rows)
+}
+
+function folderRow(to) {
+  const item = document.createElement('li'), button = document.createElement('button')
+  item.className = 'folder'
+  item.dataset.name = plain(to.name)
+  button.textContent = `${to.name}/`
+  button.onclick = () => { openFolder(to); $('up').focus() }
+  item.append(button)
+  return item
+}
+
+function videoRow(label, { name, path }) {
+  const item = document.createElement('li'), title = document.createElement('span')
+  item.dataset.name = plain(`${label} ${name}`)
+  title.textContent = label
+  if (label !== name) {
+    const file = document.createElement('small')
+    file.textContent = name
+    title.append(file)
+  }
+  item.append(title, ...['a', 'b'].map(deck => {
+    const button = document.createElement('button')
+    button.textContent = `On ${deck}`
+    button.setAttribute('aria-label', `Queue ${label} on deck ${deck}`)
+    button.onclick = async () => { if (await queue({ deck, file: path }, button)) button.textContent = 'Queued' }
+    return button
+  }))
+  return item
+}
+
+// Release names have dots for spaces.
+function plain(text) { return text.toLowerCase().replace(/[._]/g, ' ') }
+
+$('up').onclick = () => openFolder(folder.parent)
+$('filter').oninput = () => {
+  const wanted = plain($('filter').value.trim())
+  for (const item of $('inside').children) item.hidden = !item.dataset.name.includes(wanted)
+}
+
+// --- the off-air deck: dragging moves the deck itself, as nobody sees it ---
+
+let offAir = ''        // the deck the slider moves
+let stillOf = ''       // what the still shows, to fetch it again only when that changes
+let wanted = null      // the latest place asked for, until it's sent
+let scrubbing = false
+
+function showOffAir(name, deck) {
+  if (scrubbing && name === offAir) return // the slider is ahead of the deck
+  offAir = name
+  wanted = null
+  const canScrub = Boolean(deck?.title && deck.duration)
+  for (const id of ['scrub', 'back', 'forward']) $(id).disabled = !canScrub
+  $('scrub').max = canScrub ? Math.floor(deck.duration) : 1
+  showPlace(canScrub ? deck.position : 0)
+
+  const of = deck?.title ? `${name} ${deck.title} ${Math.round(deck.position)}` : ''
+  if (of === stillOf) return
+  stillOf = of
+  if (of) $('still').src = `/still?deck=${name}&of=${encodeURIComponent(of)}`
+  else $('still').removeAttribute('src')
+}
+
+function showPlace(seconds) {
+  $('scrub').value = seconds
+  $('scrub').setAttribute('aria-valuetext', clock(seconds))
+  $('at').textContent = $('scrub').disabled ? '' : `${clock(seconds)} of ${clock($('scrub').max)}`
+}
+
+// One at a time, always to the newest place, so a slow deck skips places rather than falling behind.
+async function scrubTo(seconds, exact) {
+  seconds = Math.min(Math.max(0, seconds), Number($('scrub').max))
+  showPlace(seconds)
+  wanted = { deck: offAir, seconds, exact }
+  if (scrubbing) return
+  scrubbing = true
+  $('still').classList.add('loading')
+  while (wanted) {
+    const { deck, seconds, exact } = wanted
+    wanted = null
+    const answer = await send('/scrub', new URLSearchParams({ deck, at: seconds, exact: exact ? '1' : '' }))
+    const still = await answer?.blob()
+    if (!still || deck !== offAir) continue
+    const old = $('still').src
+    $('still').src = URL.createObjectURL(still)
+    if (old.startsWith('blob:')) URL.revokeObjectURL(old)
+  }
+  $('still').classList.remove('loading')
+  scrubbing = false
+}
+
+$('scrub').oninput = () => scrubTo(Number($('scrub').value), false)
+$('scrub').onchange = () => scrubTo(Number($('scrub').value), true)
+$('back').onclick = () => scrubTo(Number($('scrub').value) - 10, true)
+$('forward').onclick = () => scrubTo(Number($('scrub').value) + 10, true)
+
+function showError(text) {
+  $('error').textContent = text
+  $('error').hidden = !text
+}
+
+// Gives the desktop's answer, or shows why there isn't a good one.
+async function send(path, body) {
+  showError('')
+  try {
+    const answer = await fetch(path, { method: 'POST', body })
+    if (answer.ok) return answer
+    showError((await answer.text()).trim())
+  } catch {
+    showError("That didn't reach the desktop.")
+  }
+}
+
+let running = false
+let unreachable = false
+
+async function poll() {
+  try {
+    const answer = await fetch('/state', { signal: AbortSignal.timeout(5000) })
+    const state = await answer.json()
+    show(state)
+    if (unreachable) showError('')
+    unreachable = false
+    return state
+  } catch {
+    // Old state with working buttons would be worse than none.
+    for (const button of document.querySelectorAll('.controls button, .deck-head button, #off-air button, #scrub')) button.disabled = true
+    showError("Can't reach the desktop. Either it's off, or OBS is closed.")
+    unreachable = true
+  }
+}
+
+async function keepPolling() {
+  await poll()
+  setTimeout(keepPolling, 1000)
+}
+
+async function run(command) {
+  running = true
+  const ran = await send('/run', command)
+  running = false
+  const state = await poll()
+  return ran ? state : undefined
+}
+
+for (const deck of ['a', 'b']) for (const step of ['prev', 'next']) $(`${step}-${deck}`).onclick = () => run(`${step} ${deck}`)
+
+for (const deck of ['a', 'b']) $(`live-${deck}`).onclick = async () => {
+  const state = await run(`live ${deck}`)
+  // niri has no cast to put a deck on until something captures it.
+  if (state && !state.live) showError(`Deck ${deck} is playing, but nothing is capturing it. Check the niri source in OBS.`)
+}
+
+$('swap').onclick = () => run('swap')
+$('swap-after').onclick = () => run('swap-after')
+$('cancel').onclick = () => run('end-after --cancel')
+
+// Ending takes a second tap, so a stray one in the dark doesn't.
+let sureTimer
+function setSure(sure) {
+  clearTimeout(sureTimer)
+  $('end').classList.toggle('sure', sure)
+  $('end').textContent = sure ? 'Tap again to end it' : 'End stream after this video'
+  if (sure) sureTimer = setTimeout(setSure, 4000, false)
+}
+$('end').onclick = () => {
+  const sure = $('end').classList.contains('sure')
+  setSure(!sure)
+  if (sure) run($('hibernate').checked ? 'end-after --hibernate' : 'end-after')
+}
+
+$('hibernate').checked = localStorage.hibernate === 'true'
+$('hibernate').onchange = () => { localStorage.hibernate = $('hibernate').checked }
+
+connect()
+keepPolling()
+</script>

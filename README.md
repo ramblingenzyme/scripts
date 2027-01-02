@@ -54,7 +54,7 @@ Left click opens on/off, brightness and warmth; right click toggles the light.
 cp photos/config.example photos/config
 ```
 
-**Video directories** the launcher's stream entry opens are in `launcher/config`, also ignored: `cp launcher/config.example launcher/config`.
+**Video directories** the launcher's stream entry opens, and the bed page lists, are in `launcher/config`, also ignored: `cp launcher/config.example launcher/config`.
 
 **Secrets** go in the keyring through the Secret Service. Each `store` prompts for the value, so it never lands in shell history:
 

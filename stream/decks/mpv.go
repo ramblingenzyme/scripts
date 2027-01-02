@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -78,6 +79,41 @@ func set(deck, property string, value any) error {
 func isRunning(deck string) bool {
 	// Any failure counts: a deck mid-shutdown still accepts connections, then drops them.
 	return do(deck, "get_property", "pid") == nil
+}
+
+// seek moves the deck to a time in its video, and returns once it shows the frame there.
+func seek(ctx context.Context, deck string, seconds float64, mode string) error {
+	conn, err := net.Dial("unix", socketPath(deck))
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+
+	command := map[string]any{"command": []any{"seek", seconds, mode}, "request_id": 1}
+	if err := json.NewEncoder(conn).Encode(command); err != nil {
+		return err
+	}
+	messages := json.NewDecoder(conn)
+	for accepted := false; ; {
+		var message struct {
+			RequestID int    `json:"request_id"`
+			Error     string `json:"error"`
+			Event     string `json:"event"`
+		}
+		if err := messages.Decode(&message); err != nil {
+			return cmp.Or(ctx.Err(), err)
+		}
+		switch {
+		case message.RequestID == 1 && message.Error != "success":
+			return fmt.Errorf("deck %s: seek: %s", deck, message.Error)
+		case message.RequestID == 1:
+			accepted = true
+		case accepted && message.Event == "playback-restart": // one before the reply is from an earlier seek
+			return nil
+		}
+	}
 }
 
 // waitForEOF blocks until the deck's current video ends. It reports false if the deck closes

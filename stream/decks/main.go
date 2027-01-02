@@ -29,9 +29,11 @@ Loading (a video is a URL or a file path; with none given, each clipboard line i
   decks listen [--while <pid>]    ask in rofi which deck gets each video plumbed to the video port,
                                   until both decks quit (started before them, it waits for one), or
                                   with --while, until process pid exits instead, taking over from a
-                                  listener already running once that one stops. Meanwhile MediaMTX plays
-                                  OBS's recording output at :8889/live/. Opening a deck starts a plain one
-                                  if none is running
+                                  listener already running once that one stops. Meanwhile it serves a
+                                  page at :8890 to watch and run the stream from another machine, with
+                                  OBS's recording output, which MediaMTX plays at :8889/live/. The page
+                                  offers the videos in $DECKS_VIDEOS, folders separated by colons, which
+                                  start_studio sets. Opening a deck starts a plain one if none is running
 
 Playlist (entries are numbered as in ` + "`decks status`" + `):
   decks next <deck>               skip to the deck's next entry
@@ -591,32 +593,45 @@ func status() error {
 		loop := map[bool]string{true: " loop", false: ""}[looping]
 		fmt.Printf("%s %s %s %s / %s%s\n", deck, marker, state, clock(position), clock(duration), loop)
 
-		playlist, err := get[[]struct {
-			Filename string `json:"filename"`
-			Title    string `json:"title"`
-			Current  bool   `json:"current"`
-		}](deck, "playlist")
-		if err != nil {
-			return err
-		}
-		// The mpv config's titles.lua titles what hasn't played yet. Read from the top: mpv fails on a path
-		// under user-data that nothing has set.
-		userData, err := get[struct {
-			Titles map[string]string `json:"titles"`
-		}](deck, "user-data")
+		playlist, err := readPlaylist(deck)
 		if err != nil {
 			return err
 		}
 		for i, entry := range playlist {
 			cursor := map[bool]string{true: ">", false: " "}[entry.Current]
 			label := entry.Filename
-			if title := cmp.Or(entry.Title, userData.Titles[entry.Filename]); title != "" {
-				label = title + " · " + entry.Filename
+			if entry.Title != "" {
+				label = entry.Title + " · " + entry.Filename
 			}
 			fmt.Printf("   %s %d. %s\n", cursor, i+1, label)
 		}
 	}
 	return nil
+}
+
+type playlistEntry struct {
+	Filename string `json:"filename"`
+	Title    string `json:"title"` // "" until it's known
+	Current  bool   `json:"current"`
+}
+
+func readPlaylist(deck string) ([]playlistEntry, error) {
+	playlist, err := get[[]playlistEntry](deck, "playlist")
+	if err != nil {
+		return nil, err
+	}
+	// The mpv config's titles.lua titles what hasn't played yet. Read from the top: mpv fails on a path
+	// under user-data that nothing has set.
+	userData, err := get[struct {
+		Titles map[string]string `json:"titles"`
+	}](deck, "user-data")
+	if err != nil {
+		return nil, err
+	}
+	for i, entry := range playlist {
+		playlist[i].Title = cmp.Or(entry.Title, userData.Titles[entry.Filename])
+	}
+	return playlist, nil
 }
 
 func clock(seconds *float64) string {

@@ -63,27 +63,32 @@ func Lock(name string) error {
 
 // Signal sends sig to name's running copy, or returns ErrNotRunning if there is none.
 func Signal(name string, sig syscall.Signal) error {
-	f, err := os.Open(Path(name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return ErrNotRunning
-	}
+	pid, err := PID(name)
 	if err != nil {
 		return err
+	}
+	return syscall.Kill(pid, sig)
+}
+
+// PID is name's running copy, or ErrNotRunning if there is none.
+func PID(name string) (int, error) {
+	f, err := os.Open(Path(name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, ErrNotRunning
+	}
+	if err != nil {
+		return 0, err
 	}
 	defer f.Close()
 	// A shared lock is only granted while nobody holds the exclusive one; closing f drops it again.
 	err = syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB)
 	if err == nil {
-		return ErrNotRunning
+		return 0, ErrNotRunning
 	}
 	if !errors.Is(err, syscall.EWOULDBLOCK) {
-		return err
+		return 0, err
 	}
-	pid, err := readPID(f)
-	if err != nil {
-		return err
-	}
-	return syscall.Kill(pid, sig)
+	return readPID(f)
 }
 
 func readPID(f *os.File) (int, error) {
