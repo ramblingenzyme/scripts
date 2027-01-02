@@ -130,15 +130,15 @@ func run(ctx context.Context, args []string) error {
 	case command == "loop" && len(rest) == 1 && (rest[0] == "on" || rest[0] == "off"):
 		return set(deck, "loop-playlist", map[string]string{"on": "inf", "off": "no"}[rest[0]])
 	case command == "next" && len(rest) == 0:
-		return do(deck, "playlist-next")
+		return moveOn(deck, "playlist-next")
 	case command == "prev" && len(rest) == 0:
-		return do(deck, "playlist-prev")
+		return moveOn(deck, "playlist-prev")
 	case command == "jump" && len(rest) == 1 && isNumber(rest[0]):
 		index, err := entryIndex(deck, rest[0])
 		if err != nil {
 			return err
 		}
-		return set(deck, "playlist-pos", index)
+		return moveOn(deck, "set_property", "playlist-pos", index)
 	case command == "remove" && len(rest) == 1 && isNumber(rest[0]):
 		return remove(deck, rest[0])
 	case command == "move" && len(rest) == 2 && isNumber(rest[0]) && isNumber(rest[1]):
@@ -310,6 +310,23 @@ func entryIndex(deck, number string) (int, error) {
 		return 0, fmt.Errorf("deck %s has no entry %d (1-%d)", deck, n, count)
 	}
 	return n - 1, nil
+}
+
+// moveOn runs a command that changes the deck's entry. mpv pauses a deck that has run out, and it would
+// stay paused on the new entry, so on air it's set playing again.
+func moveOn(deck string, command ...any) error {
+	ranOut, err := get[bool](deck, "eof-reached")
+	if err != nil {
+		return err
+	}
+	if err := do(deck, command...); err != nil || !ranOut {
+		return err
+	}
+	onAir, err := liveDeck()
+	if err != nil || onAir != deck {
+		return err
+	}
+	return set(deck, "pause", false)
 }
 
 func remove(deck, number string) error {

@@ -338,6 +338,26 @@ func TestPlaylistControls(t *testing.T) {
 	assertNames(t, "a", "clip1.mp4", "clip2.mp4", "clip3.mp4")
 }
 
+// A deck that has run out is paused by mpv. On air, moving it on has to play; off air it must not.
+func TestNextFromRunOutDeck(t *testing.T) {
+	fresh(t)
+	runDecks(t, "load", "a", video("clip1.mp4"))
+	runDecks(t, "load", "b", video("clip1.mp4"))
+	runDecks(t, "live", "a")
+	send(t, "b", "set_property", "pause", false)
+	for _, deck := range decks {
+		waitUntil(t, func() bool { return prop[bool](t, deck, "eof-reached") })
+		runDecks(t, "queue", deck, video("long.mp4"))
+		if prop[int](t, deck, "playlist-pos") == 0 {
+			runDecks(t, "next", deck)
+		}
+		waitUntil(t, func() bool { return prop[int](t, deck, "playlist-pos") == 1 })
+	}
+	time.Sleep(300 * time.Millisecond)
+	assert(t, !prop[bool](t, "a", "pause"), "on air it plays")
+	assert(t, prop[bool](t, "b", "pause"), "off air it waits")
+}
+
 func TestClear(t *testing.T) {
 	fresh(t)
 	runDecks(t, "load", "a", video("clip1.mp4"), video("clip2.mp4"), video("clip3.mp4"))
