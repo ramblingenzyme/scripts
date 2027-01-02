@@ -79,6 +79,7 @@ echo "$pick"
 // containing "slow", mpv's own call to open it included.
 const fakeYtDlp = `#!/bin/sh
 for url; do :; done
+case "$*" in *" -J "*) echo "$url" >> "$YT_DLP_LOG" ;; esac
 case "$url" in *broken*) exit 1 ;; *slow*) sleep 2 ;; esac
 echo "Title of $url"
 `
@@ -454,6 +455,43 @@ func TestQueuedTitles(t *testing.T) {
 	waitUntil(t, func() bool { return strings.Contains(runDecks(t), "5. Title of https://example.invalid/direct") })
 }
 
+// The mpv config's prefetch script has yt-dlp look a link up once it's next, and mpv gets that answer.
+func TestNextLinkPrefetched(t *testing.T) {
+	fresh(t)
+	lookups := filepath.Join(t.TempDir(), "yt-dlp.log")
+	t.Setenv("YT_DLP_LOG", lookups)
+	log := func() string { text, _ := os.ReadFile(lookups); return string(text) }
+	settled := func() string { time.Sleep(500 * time.Millisecond); return log() }
+	// mpv tries most other sites' links itself before asking yt-dlp.
+	const first, second = "https://youtube.com/watch?v=first", "https://youtube.com/watch?v=second"
+	runDecks(t, "load", "a", video("minutes.mp4"), first)
+	assertEqual(t, settled(), "") // a paused deck may sit there until the answer's stale
+	runDecks(t, "live", "a")
+	waitUntil(t, func() bool { return log() == first+"\n" })
+	runDecks(t, "queue", "a", second)
+	assertEqual(t, settled(), first+"\n") // only what's next
+	runDecks(t, "move", "a", "3", "2")
+	waitUntil(t, func() bool { return log() == first+"\n"+second+"\n" })
+	send(t, "a", "seek", 70, "absolute") // into the last minute, where a recent answer is kept
+	assertEqual(t, settled(), first+"\n"+second+"\n")
+	runDecks(t, "next", "a")
+	waitUntil(t, func() bool { return prop[int](t, "a", "playlist-pos") > 0 })
+	time.Sleep(time.Second) // for mpv to ask, and give up on the fake's answer
+	assertEqual(t, strings.Count(log(), second+"\n"), 1)
+}
+
+// Opening a link waits for yt-dlp, and mpv alone calls it by the end of its URL until then.
+func TestQueuedTitleWhileOpening(t *testing.T) {
+	fresh(t)
+	const link = "https://example.invalid/slow"
+	runDecks(t, "load", "a", video("clip1.mp4"), link)
+	waitUntil(t, func() bool { return strings.Contains(runDecks(t), "2. Title of "+link) })
+	runDecks(t, "next", "a")
+	waitUntil(t, func() bool { return prop[string](t, "a", "path") == link })
+	time.Sleep(300 * time.Millisecond) // well within yt-dlp's 2 s
+	assertEqual(t, prop[string](t, "a", "media-title"), "Title of "+link)
+}
+
 func TestWindowAndStatus(t *testing.T) {
 	fresh(t)
 	assert(t, strings.Contains(failDecks(t, "window", "b"), "has no window"), "no deck, no window")
@@ -648,6 +686,7 @@ func setup(scratch string) error {
 	for name, value := range map[string]string{
 		"PATH": fakes + ":" + scratch + ":" + os.Getenv("PATH"), "NIRI_LOG": niriLog, "NIRI_CAST": niriCast,
 		"XDG_RUNTIME_DIR": runtimeDir, "CLIPBOARD": "", "ROFI_LOG": rofiLog, "ROFI_PICKS": rofiPicks,
+		"YT_DLP_LOG": os.DevNull,
 	} {
 		os.Setenv(name, value)
 	}
@@ -663,7 +702,7 @@ func setup(scratch string) error {
 	}
 
 	// Sparse keyframes (every 5 s) so a sloppy keyframe seek would show up in the rewind check.
-	for name, source := range map[string]string{"long.mp4": "testsrc=d=30:r=30", "clip1.mp4": "testsrc=d=1:r=30"} {
+	for name, source := range map[string]string{"long.mp4": "testsrc=d=30:r=30", "clip1.mp4": "testsrc=d=1:r=30", "minutes.mp4": "testsrc=d=120:r=1"} {
 		encode := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", source,
 			"-c:v", "libx264", "-g", "150", "-pix_fmt", "yuv420p", video(name))
 		encode.Stderr = os.Stderr
